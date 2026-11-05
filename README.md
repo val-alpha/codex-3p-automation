@@ -31,7 +31,7 @@ npm run build
 npm start -- setup
 ```
 
-The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard probes non-streaming Responses inference and an SSE stream through `POST /responses`; it offers to launch Codex Desktop only after both pass.
+The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming inference, SSE streaming through `response.completed`, and a forced function call. It offers to launch Codex Desktop only after all three pass.
 
 ## Commands
 
@@ -61,7 +61,7 @@ API keys are only accepted through the masked prompt, not command-line flags.
 - Codex Desktop must be restarted to read changed config. The launcher does not silently terminate an existing process.
 - Some Desktop builds show a generic `Custom` label instead of the upstream model name. The configured model is still the default for new conversations; the picker is controlled by Codex and is not patched here.
 - Existing threads may retain their original provider. Start a new conversation after applying a provider.
-- Tool calling, reasoning, streaming, image inputs, context limits and web search depend on the upstream implementation. The optional tool probe checks function calling separately.
+- Reasoning, image inputs, context limits and web search still depend on the upstream implementation. Setup requires a basic function-calling probe, and `test --tools` can repeat that probe later; this does not guarantee every Codex-specific tool works.
 - If a future Codex release rejects the config, use `restore` and check the current Codex config schema before retrying.
 
 ## Security model
