@@ -505,17 +505,36 @@ async function reapplyConfig(): Promise<void> {
     throw new Error("The saved provider credential is missing. Run npm start -- setup to enter the API key again.");
   }
 
+  const modelContextWindow = resolveTokenCountOption(
+    {}, "context-window", process.env, MODEL_CONTEXT_WINDOW_ENV_VAR, state.profile.modelContextWindow
+  );
+  const modelAutoCompactTokenLimit = resolveTokenCountOption(
+    {}, "auto-compact-token-limit", process.env, MODEL_AUTO_COMPACT_TOKEN_LIMIT_ENV_VAR,
+    state.profile.modelAutoCompactTokenLimit
+  );
+  validateCompactionSettings(modelContextWindow, modelAutoCompactTokenLimit);
+  const {
+    modelContextWindow: _previousContextWindow,
+    modelAutoCompactTokenLimit: _previousAutoCompactLimit,
+    ...savedProfile
+  } = state.profile;
+  const profile: ProviderProfile = {
+    ...savedProfile,
+    ...(modelContextWindow !== undefined ? { modelContextWindow } : {}),
+    ...(modelAutoCompactTokenLimit !== undefined ? { modelAutoCompactTokenLimit } : {})
+  };
+
   await ensureAppDirectories();
   // Keep the existing DPAPI-encrypted credential; only refresh the helper/config.
-  const helperPath = await writeTokenHelper(state.profile.id);
-  await ensureCompatibilityProxy(state.profile);
-  const configPath = await applyCodexConfig(state.profile, helperPath);
+  const helperPath = await writeTokenHelper(profile.id);
+  await ensureCompatibilityProxy(profile);
+  const configPath = await applyCodexConfig(profile, helperPath);
 
   stdout.write("Saved Codex provider configuration reapplied.\n");
   stdout.write("Config      : " + configPath + "\n");
   stdout.write("Compaction  : local summarization fallback (remote compaction unsupported)\n");
-  stdout.write("Context win.: " + (state.profile.modelContextWindow ?? "Codex/model default (auto)") + "\n");
-  stdout.write("Auto-compact: " + (state.profile.modelAutoCompactTokenLimit ?? "Codex/model default (auto)") + "\n");
+  stdout.write("Context win.: " + (profile.modelContextWindow ?? "Codex/model default (auto)") + "\n");
+  stdout.write("Auto-compact: " + (profile.modelAutoCompactTokenLimit ?? "Codex/model default (auto)") + "\n");
   stdout.write("Next step   : Close and reopen Codex Desktop, then start a new conversation.\n");
 }
 
