@@ -61,7 +61,7 @@ describe("Codex custom provider config", () => {
     const output = buildProviderConfig("", chatProfile, "C:\\helper.ps1");
     const parsed = TOML.parse(output) as Record<string, any>;
     expect(parsed.model_providers[chatProfile.id].wire_api).toBe("responses");
-    expect(parsed.model_providers[chatProfile.id].capabilities.remote_compaction).toBe("unsupported");
+    expect(parsed.model_providers[chatProfile.id].capabilities.remote_compaction).toBe("v2");
     expect(parsed.model_providers[chatProfile.id].base_url).toBe("http://127.0.0.1:9876/v1");
     expect(parsed.model).toBe(chatProfile.model);
   });
