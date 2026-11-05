@@ -73,8 +73,7 @@ describe("Codex context token settings", () => {
       {},
       "context-window",
       { CODEX_MODEL_CONTEXT_WINDOW: "512k" },
-      "CODEX_MODEL_CONTEXT_WINDOW",
-      DEFAULT_MODEL_CONTEXT_WINDOW
+      "CODEX_MODEL_CONTEXT_WINDOW"
     )).toBe(512_000);
     expect(resolveTokenCountOption(
       {},
