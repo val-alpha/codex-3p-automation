@@ -79,6 +79,12 @@ export function buildProviderConfig(
     name: profile.name,
     base_url: getCodexProviderBaseUrl(profile),
     wire_api: "responses",
+    // Third-party providers often implement ordinary Responses requests but not
+    // Codex's remote compaction protocol. "unsupported" selects Codex's own
+    // summarization flow; it does not disable automatic context compaction.
+    capabilities: {
+      remote_compaction: "unsupported"
+    },
     supports_websockets: false,
     supports_standalone_web_search: false,
     request_max_retries: 2,
