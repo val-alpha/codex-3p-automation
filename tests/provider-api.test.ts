@@ -41,6 +41,8 @@ describe("Responses API compatibility probes", () => {
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(request.headers).toMatchObject({ Authorization: "Bearer test-token" });
     expect(String(request.body)).toContain('"store":false');
+    expect(String(request.body)).toContain('"max_output_tokens":256');
+    expect(String(request.body)).toContain('"reasoning":{"effort":"minimal"}');
   });
 
   it("does not treat an empty HTTP 200 response as successful inference", async () => {
@@ -58,6 +60,31 @@ describe("Responses API compatibility probes", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("no assistant text");
     expect(result.message).toContain("status=completed");
+    expect(result.message).toContain("max_output_tokens=256");
+    expect(result.message).toContain("reasoning effort=minimal");
+  });
+
+  it("diagnoses reasoning tokens consuming the entire output budget", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "resp_incomplete",
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [{ type: "reasoning", summary: [] }],
+      usage: {
+        output_tokens: 128,
+        output_tokens_details: { reasoning_tokens: 128 }
+      }
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })));
+
+    const result = await testResponsesConnection(profile, "test-token");
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("incomplete reason=max_output_tokens");
+    expect(result.message).toContain("output tokens=128");
+    expect(result.message).toContain("reasoning tokens=128");
   });
 
   it("extracts text from a nested response object", async () => {
@@ -185,6 +212,24 @@ describe("Responses API compatibility probes", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("response.failed");
     expect(result.eventTypes).toContain("response.failed");
+  });
+
+  it("reports response.incomplete reason in streaming diagnostics", async () => {
+    const body = [
+      "event: response.incomplete",
+      'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}',
+      "",
+      ""
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    })));
+
+    const result = await testResponsesStreaming(profile, "test-token");
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("reason: max_output_tokens");
   });
 
   it("reports provider HTTP failures without exposing an Authorization bearer value", async () => {
