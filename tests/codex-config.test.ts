@@ -61,6 +61,22 @@ describe("Codex custom provider config", () => {
     expect(parsed.model_providers[profile.id].name).toBe("OpenRouter");
   });
 
+  it("removes misplaced model settings from windows while preserving Windows sandbox settings", () => {
+    const original = [
+      '[windows]',
+      'sandbox = "elevated"',
+      'model = "incorrect-nested-model"',
+      'model_provider = "incorrect-nested-provider"',
+      ''
+    ].join("\\n");
+
+    const parsed = TOML.parse(buildProviderConfig(original, profile, "C:\\\\helper.ps1")) as Record<string, any>;
+
+    expect(parsed.model).toBe(profile.model);
+    expect(parsed.model_provider).toBe(profile.id);
+    expect(parsed.windows).toEqual({ sandbox: "elevated" });
+  });
+
   it("refuses to overwrite a conflicting provider ID", () => {
     const original = [
       '[model_providers."codex-3p-openrouter"]',
