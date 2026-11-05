@@ -28,8 +28,10 @@ git clone -b feat/core-provider-manager https://github.com/val-alpha/codex-3p-au
 cd codex-3p-automation
 npm install
 npm run build
-npm start -- setup
+npm start
 ```
+
+On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
 The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming inference, SSE streaming through `response.completed`, and a forced function call. It offers to launch Codex Desktop only after all three pass.
 
