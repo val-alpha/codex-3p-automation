@@ -203,34 +203,42 @@ async function promptSecret(question: string): Promise<string> {
 }
 
 function printHelp(): void {
-  stdout.write(`
-Codex 3P Automation
-
-Commands:
-  setup [options]          Configure a custom provider and optionally launch Codex
-  status                   Show active profile and config status (never prints secrets)
-  test [--tools]           Test Responses API; optionally test function calling
-  launch                   Launch Codex Desktop if installed and not already running
-  restore [--force]        Restore the exact config.toml captured before first apply
-  help                     Show this help
-
-Setup options:
-  --name <name>            Provider display name (default: OpenRouter)
-  --provider-id <id>       Provider ID suffix (default: openrouter)
-  --base-url <url>         API base URL (default: ${DEFAULT_BASE_URL})
-  --model <id>             Upstream model ID (overrides CODEX_MODEL in .env)
-  --reasoning <effort>     minimal|low|medium|high|xhigh (default: high)
-
-Examples:
-  npm start -- setup
-  npm start -- setup --name "Team Gateway" --provider-id team --base-url https://gateway.example/v1 --model vendor/model
-  npm start -- test --tools
-  npm start -- restore
-
-Model selection: set CODEX_MODEL in .env or pass --model <id>. If neither is set, setup prompts for the model ID.
-
-API keys are entered using a masked prompt and encrypted with Windows DPAPI.
-`);
+  stdout.write([
+    "Codex 3P Automation",
+    "",
+    "Commands:",
+    "  setup [options]          Configure a custom provider and optionally launch Codex",
+    "  status                   Show active profile and local bridge status",
+    "  test [--tools]           Test the configured upstream API; --tools repeats function calling",
+    "  launch                   Start the local bridge if needed, then launch Codex Desktop",
+    "  proxy-stop               Stop the managed local compatibility bridge",
+    "  restore [--force]        Restore the exact config.toml captured before first apply",
+    "  help                     Show this help",
+    "",
+    "Setup options:",
+    "  --name <name>            Provider display name (default: OpenRouter)",
+    "  --provider-id <id>       Provider ID suffix (default: openrouter)",
+    "  --base-url <url>         Upstream API base URL (default: " + DEFAULT_BASE_URL + ")",
+    "  --model <id>             Upstream model ID (overrides CODEX_MODEL in .env)",
+    "  --upstream-api <mode>    responses|chat-completions (overrides CODEX_UPSTREAM_API)",
+    "  --reasoning <effort>     minimal|low|medium|high|xhigh (default: high)",
+    "",
+    "Environment:",
+    "  CODEX_MODEL              Upstream model ID",
+    "  CODEX_UPSTREAM_API       responses or chat-completions",
+    "  CODEX_PROXY_PORT         Loopback bridge port (default: 8765)",
+    "",
+    "Examples:",
+    "  npm start -- setup",
+    "  npm start -- setup --upstream-api chat-completions",
+    "  npm start -- test --tools",
+    "  npm start -- proxy-stop",
+    "  npm start -- restore",
+    "",
+    "The Chat Completions mode starts a loopback-only Responses-to-Chat-Completions bridge.",
+    "API keys are entered using a masked prompt and encrypted with Windows DPAPI.",
+    ""
+  ].join("\n"));
 }
 
 async function setup(options: CliOptions): Promise<void> {
