@@ -23,6 +23,15 @@ The generated provider uses:
 
 Codex's current schema defines `auth.command`, `args`, `timeout_ms`, `refresh_interval_ms`, and `cwd`. The helper is invoked directly by Codex; the API key is not stored in TOML.
 
+## Reasoning and token budgets
+
+- Chat Completions setup probes use a bounded `max_tokens: 4096` ceiling and request `reasoning.effort: "minimal"`. This gives reasoning-enabled models room to emit visible text or a function call without making the probe unbounded.
+- The probe reports completion and reasoning-token usage when the provider returns usage details. A `finish_reason: "length"` with no text/tool call is diagnosed as possible reasoning-budget exhaustion.
+- At runtime, the bridge maps Responses `max_output_tokens` to Chat Completions `max_tokens` without silently increasing the caller's ceiling. Codex's reasoning effort is forwarded using one supported form, avoiding conflicting duplicate effort values.
+- OpenRouter documents approximate reasoning shares for supported models: minimal 10%, low 20%, medium 50%, high 80%, and xhigh/max 95%. These ratios describe provider-side allocation within the total output budget; they are not multipliers clients should apply to increase `max_tokens`.
+- The 1,024-token minimum reasoning budget described by OpenRouter applies to its Anthropic reasoning implementation. It is not a universal rule for every provider or model, so the bridge does not force that floor on unknown model IDs.
+- A larger output ceiling allows more reasoning and visible output to be generated; reasoning tokens count as output usage on providers that charge for them. The adapter preserves the caller's ceiling to avoid unexpected usage increases.
+
 ## Configuration ownership and restore
 
 The first application records the exact pre-existing config bytes and whether the file existed. A SHA-256 fingerprint is stored for the last generated file. Subsequent operations refuse to overwrite unexpected external edits. Restore also checks this fingerprint and requires `--force` to overwrite a config changed after application.
