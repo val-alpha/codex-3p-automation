@@ -53,8 +53,7 @@ function runPowerShell(script: string, stdin?: string): Promise<string> {
         resolve(stdout.trim());
       } else {
         // Do not include stdin or command contents in errors: stdin may contain an API key.
-        const safeError = stderr.replace(/(?im)^.*(credential|token|secret|key).*$/g, "[sensitive PowerShell output redacted]");
-        reject(new Error(safeError.trim() || `PowerShell exited with code ${String(code)}.`));
+        reject(new Error("Windows credential helper failed. Check PowerShell availability and current-user DPAPI permissions (exit code " + String(code) + ")."));
       }
     });
 
