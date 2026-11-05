@@ -250,6 +250,17 @@ async function setup(options: CliOptions): Promise<void> {
     throw new Error("Model ID is required and cannot contain whitespace. Set CODEX_MODEL in .env or pass --model <id>.");
   }
 
+  const apiModeDefault = optionString(
+    options,
+    "upstream-api",
+    process.env.CODEX_UPSTREAM_API?.trim() || "responses"
+  );
+  const upstreamApi = resolveUpstreamApi(await promptLine(
+    "Upstream API (responses/chat-completions)",
+    apiModeDefault
+  ));
+  const proxyPort = resolveProxyPort(process.env.CODEX_PROXY_PORT);
+
   const effortInput = optionString(options, "reasoning", "high").toLowerCase();
   if (!isReasoningEffort(effortInput)) {
     throw new Error("Invalid reasoning effort. Choose: " + ALLOWED_EFFORTS.join(", "));
@@ -262,28 +273,57 @@ async function setup(options: CliOptions): Promise<void> {
     baseUrl,
     model,
     reasoningEffort: effortInput,
+    upstreamApi,
+    proxyPort,
     createdAt: new Date().toISOString()
   };
 
-  stdout.write("\nTesting " + getResponsesEndpoint(baseUrl) + " ...\n");
-  const result = await testResponsesConnection(profile, apiKey);
-  if (!result.ok) {
-    apiKey = "";
-    throw new Error("Provider connection test failed: " + result.message + ". No Codex config was changed.");
+  if (upstreamApi === "chat-completions") {
+    const endpoint = getChatCompletionsEndpoint(baseUrl);
+    stdout.write("\nTesting Chat Completions " + endpoint + " ...\n");
+    const result = await testChatCompletionsConnection(profile, apiKey);
+    if (!result.ok) {
+      apiKey = "";
+      throw new Error("Chat Completions inference test failed: " + result.message + ". No Codex config was changed.");
+    }
+    stdout.write("Chat Completions: OK (" + result.message + ")\n");
+
+    const streamingResult = await testChatCompletionsStreaming(profile, apiKey);
+    if (!streamingResult.ok) {
+      apiKey = "";
+      throw new Error("Chat Completions streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
+    }
+    stdout.write("Chat Completions SSE: OK (" + streamingResult.message + ")\n");
+
+    const toolProbe = await testChatCompletionsFunctionCalling(profile, apiKey);
+    if (!toolProbe.ok) {
+      apiKey = "";
+      throw new Error("Chat Completions function-calling test failed: " + toolProbe.message + ". No Codex config was changed.");
+    }
+    stdout.write("Chat Completions function calling: OK (" + toolProbe.message + ")\n");
+  } else {
+    stdout.write("\nTesting Responses API " + getResponsesEndpoint(baseUrl) + " ...\n");
+    const result = await testResponsesConnection(profile, apiKey);
+    if (!result.ok) {
+      apiKey = "";
+      throw new Error("Provider connection test failed: " + result.message + ". No Codex config was changed.");
+    }
+    stdout.write("Responses API: OK (" + result.message + ")\n");
+
+    const streamingResult = await testResponsesStreaming(profile, apiKey);
+    if (!streamingResult.ok) {
+      apiKey = "";
+      throw new Error("Responses API streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
+    }
+    stdout.write("Responses SSE: OK (" + streamingResult.message + ")\n");
+
+    const toolProbe = await testFunctionCalling(profile, apiKey);
+    if (!toolProbe.ok) {
+      apiKey = "";
+      throw new Error("Function-calling compatibility test failed: " + toolProbe.message + ". No Codex config was changed.");
+    }
+    stdout.write("Function calling: OK (" + toolProbe.message + ")\n");
   }
-  stdout.write("Responses API: OK (" + result.message + ")\n");
-  const streamingResult = await testResponsesStreaming(profile, apiKey);
-  if (!streamingResult.ok) {
-    apiKey = "";
-    throw new Error("Responses API streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
-  }
-  stdout.write("Responses SSE: OK (" + streamingResult.message + ")\n");
-  const toolProbe = await testFunctionCalling(profile, apiKey);
-  if (!toolProbe.ok) {
-    apiKey = "";
-    throw new Error("Function-calling compatibility test failed: " + toolProbe.message + ". No Codex config was changed.");
-  }
-  stdout.write("Function calling: OK (" + toolProbe.message + ")\n");
 
   await ensureAppDirectories();
   const previousState = await getPersistedState();
@@ -291,10 +331,14 @@ async function setup(options: CliOptions): Promise<void> {
   let configPath: string;
 
   try {
+    if (previousState && isChatMode(previousState.profile)) {
+      await stopCompatibilityProxy(previousState.profile);
+    }
     await storeApiKey(profile.id, apiKey);
     apiKey = "";
     const helperPath = await writeTokenHelper(profile.id);
     configPath = await applyCodexConfig(profile, helperPath);
+    await ensureCompatibilityProxy(profile);
   } catch (error) {
     await restoreCredentialFiles(profile.id, credentialSnapshot).catch(() => undefined);
     throw error;
@@ -305,11 +349,14 @@ async function setup(options: CliOptions): Promise<void> {
   }
 
   stdout.write("\nProvider configured successfully.\n");
-  stdout.write("Provider : " + profile.name + " (" + profile.id + ")\n");
-  stdout.write("Model    : " + profile.model + "\n");
-  stdout.write("Protocol : OpenAI Responses API\n");
-  stdout.write("Config   : " + configPath + "\n");
-  stdout.write("Credential: Windows DPAPI (user scoped)\n");
+  stdout.write("Provider    : " + profile.name + " (" + profile.id + ")\n");
+  stdout.write("Model       : " + profile.model + "\n");
+  stdout.write("Upstream API: " + upstreamApi + "\n");
+  stdout.write("Codex API   : " + (upstreamApi === "chat-completions"
+    ? "http://127.0.0.1:" + String(proxyPort) + "/v1/responses"
+    : getResponsesEndpoint(baseUrl)) + "\n");
+  stdout.write("Config      : " + configPath + "\n");
+  stdout.write("Credential  : Windows DPAPI (user scoped)\n");
 
   const launchAnswer = await promptLine("Launch Codex Desktop now? (Y/n)", "Y");
   if (/^(y|yes)$/i.test(launchAnswer)) {
