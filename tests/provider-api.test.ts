@@ -10,7 +10,7 @@ const profile: ProviderProfile = {
   id: "codex-3p-openrouter",
   name: "OpenRouter",
   baseUrl: "https://openrouter.ai/api/v1",
-  model: "openai/gpt-6-sol",
+  model: "stealth/crouton-alpha",
   reasoningEffort: "high",
   createdAt: "2026-11-05T00:00:00.000Z"
 };
@@ -43,6 +43,39 @@ describe("Responses API compatibility probes", () => {
     expect(String(request.body)).toContain('"store":false');
   });
 
+  it("does not treat an empty HTTP 200 response as successful inference", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "resp_empty",
+      status: "completed",
+      output: []
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })));
+
+    const result = await testResponsesConnection(profile, "test-token");
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("no assistant text");
+    expect(result.message).toContain("status=completed");
+  });
+
+  it("extracts text from a nested response object", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      response: {
+        status: "completed",
+        output: [{ type: "message", content: [{ type: "output_text", text: "OK" }] }]
+      }
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })));
+
+    const result = await testResponsesConnection(profile, "test-token");
+    expect(result.ok).toBe(true);
+    expect(result.outputText).toBe("OK");
+  });
+
   it("requires the configured function_call item from the provider", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       output: [{
@@ -68,15 +101,14 @@ describe("Responses API compatibility probes", () => {
       'data: {"type":"response.output_text.delta","delta":"OK"}',
       "",
       "event: response.completed",
-      'data: {"type":"response.completed","response":{"status":"completed"}}',
+      'data: {"type":"response.completed","response":{"status":"completed","output_text":"OK"}}',
       "",
       ""
     ].join("\n");
-    const fetchMock = vi.fn().mockResolvedValue(new Response(body, {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, {
       status: 200,
       headers: { "content-type": "text/event-stream; charset=utf-8" }
-    }));
-    vi.stubGlobal("fetch", fetchMock);
+    })));
 
     const result = await testResponsesStreaming(profile, "test-token");
 
@@ -85,14 +117,83 @@ describe("Responses API compatibility probes", () => {
     expect(result.eventTypes).toContain("response.completed");
   });
 
+  it("uses the SSE event field when the JSON payload omits type and accepts CRLF", async () => {
+    const body = [
+      "event: response.output_text.delta\r",
+      'data: {"delta":"OK"}\r',
+      "\r",
+      "event: response.completed\r",
+      'data: {"response":{"status":"completed","output_text":"OK"}}'
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    })));
+
+    const result = await testResponsesStreaming(profile, "test-token");
+
+    expect(result.ok).toBe(true);
+    expect(result.eventTypes).toContain("response.completed");
+  });
+
+  it("accepts a [DONE] terminator only after assistant text was received", async () => {
+    const body = [
+      "event: response.output_text.delta",
+      'data: {"delta":"OK"}',
+      "",
+      "data: [DONE]",
+      "",
+      ""
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    })));
+
+    const result = await testResponsesStreaming(profile, "test-token");
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("[DONE]");
+  });
+
+  it("does not accept [DONE] when no assistant text was streamed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("data: [DONE]\n\n", {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    })));
+
+    const result = await testResponsesStreaming(profile, "test-token");
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("terminal event");
+  });
+
+  it("reports response.failed and preserves event diagnostics", async () => {
+    const body = [
+      "event: response.failed",
+      'data: {"type":"response.failed","response":{"status":"failed"}}',
+      "",
+      ""
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    })));
+
+    const result = await testResponsesStreaming(profile, "test-token");
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("response.failed");
+    expect(result.eventTypes).toContain("response.failed");
+  });
+
   it("reports provider HTTP failures without exposing an Authorization bearer value", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
       error: { message: "Invalid token. Bearer very-secret-token" }
     }), {
       status: 401,
       headers: { "content-type": "application/json" }
-    }));
-    vi.stubGlobal("fetch", fetchMock);
+    })));
 
     const result = await testResponsesConnection(profile, "very-secret-token");
 
