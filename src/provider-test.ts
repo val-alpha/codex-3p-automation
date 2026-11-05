@@ -248,17 +248,16 @@ export async function testResponsesStreaming(
           }
         }
 
-        if (sawOutputDelta) completed = true;
-      }
+          }
     } finally {
       await reader.cancel().catch(() => undefined);
     }
 
-    const recognized = [...eventTypes].some((type) =>
-      ["response.created", "response.in_progress", "response.output_text.delta", "response.completed"].includes(type)
-    );
-    if (!recognized) {
-      throw new Error("The endpoint did not emit recognizable OpenAI Responses API SSE events.");
+    if (!sawOutputDelta) {
+      throw new Error("The stream completed without a response.output_text.delta event.");
+    }
+    if (!eventTypes.has("response.completed")) {
+      throw new Error("The stream ended without a response.completed event.");
     }
     if (eventTypes.has("response.failed")) {
       throw new Error("The provider emitted response.failed during the streaming probe.");
