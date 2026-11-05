@@ -210,6 +210,7 @@ function printHelp(): void {
     "  setup [options]          Configure a custom provider and optionally launch Codex",
     "  status                   Show active profile and local bridge status",
     "  test [--tools]           Test the configured upstream API; --tools repeats function calling",
+    "  reapply                   Reapply the saved Codex provider config without re-entering the API key",
     "  launch                   Start the local bridge if needed, then launch Codex Desktop",
     "  proxy-stop               Stop the managed local compatibility bridge",
     "  restore [--force]        Restore the exact config.toml captured before first apply",
@@ -469,6 +470,27 @@ async function restore(force: boolean): Promise<void> {
   stdout.write("Original Codex config restored. Managed provider credential, token helper, and local proxy stopped.\n");
 }
 
+async function reapplyConfig(): Promise<void> {
+  const state = await getPersistedState();
+  if (!state) {
+    throw new Error("No saved provider profile. Run npm start -- setup first.");
+  }
+  if (!(await credentialExists(state.profile.id))) {
+    throw new Error("The saved provider credential is missing. Run npm start -- setup to enter the API key again.");
+  }
+
+  await ensureAppDirectories();
+  // Keep the existing DPAPI-encrypted credential; only refresh the helper/config.
+  const helperPath = await writeTokenHelper(state.profile.id);
+  await ensureCompatibilityProxy(state.profile);
+  const configPath = await applyCodexConfig(state.profile, helperPath);
+
+  stdout.write("Saved Codex provider configuration reapplied.\n");
+  stdout.write("Config      : " + configPath + "\n");
+  stdout.write("Compaction  : Codex local summarization fallback enabled\n");
+  stdout.write("Next step   : Close and reopen Codex Desktop, then start a new conversation.\n");
+}
+
 async function serveProxyCommand(): Promise<void> {
   const state = await getPersistedState();
   if (!state || !isChatMode(state.profile)) {
@@ -512,6 +534,9 @@ async function main(): Promise<void> {
       break;
     case "test":
       await test(options);
+      break;
+    case "reapply":
+      await reapplyConfig();
       break;
     case "launch": {
       const state = await getPersistedState();
