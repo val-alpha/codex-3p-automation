@@ -30,28 +30,79 @@ export function getResponsesEndpoint(baseUrl: string): string {
   return normalized.endsWith("/responses") ? normalized : normalized + "/responses";
 }
 
-function extractText(payload: Record<string, unknown>): string {
-  if (typeof payload.output_text === "string") return payload.output_text;
-  if (!Array.isArray(payload.output)) return "";
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function extractTextFromOutput(output: unknown): string {
+  if (!Array.isArray(output)) return "";
   const chunks: string[] = [];
-  for (const item of payload.output) {
-    if (!item || typeof item !== "object") continue;
-    const content = (item as Record<string, unknown>).content;
+  for (const itemValue of output) {
+    const item = asRecord(itemValue);
+    if (!item) continue;
+    const content = item.content;
+    if (typeof content === "string") {
+      chunks.push(content);
+      continue;
+    }
     if (!Array.isArray(content)) continue;
-    for (const part of content) {
-      if (!part || typeof part !== "object") continue;
-      const text = (part as Record<string, unknown>).text;
-      if (typeof text === "string") chunks.push(text);
+    for (const partValue of content) {
+      const part = asRecord(partValue);
+      if (!part) continue;
+      if (typeof part.text === "string") chunks.push(part.text);
+      else if (typeof part.output_text === "string") chunks.push(part.output_text);
     }
   }
   return chunks.join("\n");
 }
 
+function extractText(payload: Record<string, unknown>): string {
+  const candidates = [payload, asRecord(payload.response), asRecord(payload.data)].filter(
+    (candidate): candidate is Record<string, unknown> => candidate !== null
+  );
+  for (const candidate of candidates) {
+    if (typeof candidate.output_text === "string" && candidate.output_text.trim()) {
+      return candidate.output_text;
+    }
+    const nestedText = extractTextFromOutput(candidate.output);
+    if (nestedText.trim()) return nestedText;
+  }
+  return "";
+}
+
+function getOutputItems(payload: Record<string, unknown>): unknown[] {
+  if (Array.isArray(payload.output)) return payload.output;
+  const response = asRecord(payload.response);
+  return response && Array.isArray(response.output) ? response.output : [];
+}
+
+function responseShape(payload: Record<string, unknown>): string {
+  const status = typeof payload.status === "string" ? payload.status : "not provided";
+  const items = getOutputItems(payload);
+  const types = [...new Set(items.map((item) => asRecord(item)?.type).filter(
+    (type): type is string => typeof type === "string"
+  ))];
+  return "Response details: status=" + status +
+    "; output item types=" + (types.length ? types.join(",") : "none") +
+    "; fields=" + Object.keys(payload).filter((key) =>
+      ["id", "object", "status", "output", "output_text", "error", "usage", "response"].includes(key)
+    ).join(",");
+}
+
 function safeErrorText(value: string): string {
   return value
-    .replace(/Bearer\s+[^\s\"']+/gi, "Bearer [REDACTED]")
-    .replace(/sk-or-v1-[A-Za-z0-9_-]+/g, "[API KEY REDACTED]")
+    .replace(/Bearer\s+[^\s"']+/gi, "Bearer [REDACTED]")
+    .replace(/sk-(?:or-v1|proj|live|test)-?[A-Za-z0-9_-]+/gi, "[API KEY REDACTED]")
     .slice(0, 1200);
+}
+
+function providerError(payload: Record<string, unknown>): string | null {
+  const error = asRecord(payload.error);
+  if (!error) return null;
+  const message = typeof error.message === "string" ? error.message : JSON.stringify(error);
+  return safeErrorText(message);
 }
 
 async function postResponses(
@@ -74,28 +125,22 @@ async function postResponses(
   let payload: Record<string, unknown> | null = null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      payload = parsed as Record<string, unknown>;
-    }
+    payload = asRecord(parsed);
   } catch {
     // A non-JSON body is reported below as a bounded diagnostic.
   }
 
   if (!response.ok) {
-    const errorObject = payload?.error;
-    const errorMessage =
-      errorObject && typeof errorObject === "object" && "message" in errorObject &&
-      typeof (errorObject as { message?: unknown }).message === "string"
-        ? (errorObject as { message: string }).message
-        : raw || response.statusText;
-    throw new Error("HTTP " + response.status + ": " + safeErrorText(errorMessage));
+    const errorMessage = payload ? providerError(payload) : null;
+    throw new Error("HTTP " + response.status + ": " + safeErrorText(errorMessage || raw || response.statusText));
   }
 
   if (!payload) {
-    throw new Error("The endpoint returned HTTP success but the body was not valid JSON.");
+    throw new Error("The endpoint returned HTTP success but the body was not a valid JSON object.");
   }
-  if (payload.error && typeof payload.error === "object") {
-    throw new Error("The provider returned an API error: " + safeErrorText(JSON.stringify(payload.error)));
+  const apiError = providerError(payload);
+  if (apiError) {
+    throw new Error("The provider returned an API error: " + apiError);
   }
   return { payload, status: response.status };
 }
@@ -109,18 +154,27 @@ export async function testResponsesConnection(
     const result = await postResponses(profile, apiKey, {
       model: profile.model,
       input: "Reply with exactly the text OK.",
-      max_output_tokens: 64,
+      max_output_tokens: 128,
       store: false,
       stream: false
     });
     const text = extractText(result.payload);
+    if (!text.trim()) {
+      return {
+        ok: false,
+        status: result.status,
+        model: profile.model,
+        endpoint,
+        message: "The endpoint returned HTTP success, but no assistant text was found. " + responseShape(result.payload)
+      };
+    }
     return {
       ok: true,
       status: result.status,
       model: profile.model,
       endpoint,
-      message: text ? "Responses API inference succeeded." : "Responses API returned HTTP success; no output_text was found.",
-      ...(text ? { outputText: text.slice(0, 300) } : {})
+      message: "Responses API inference succeeded and returned assistant text.",
+      outputText: text.slice(0, 300)
     };
   } catch (error) {
     return {
@@ -161,11 +215,9 @@ export async function testFunctionCalling(
       ]
     });
 
-    const output = result.payload.output;
-    const found = Array.isArray(output) && output.some((item) => {
-      if (!item || typeof item !== "object") return false;
-      const candidate = item as Record<string, unknown>;
-      return candidate.type === "function_call" && candidate.name === functionName &&
+    const found = getOutputItems(result.payload).some((item) => {
+      const candidate = asRecord(item);
+      return candidate?.type === "function_call" && candidate.name === functionName &&
         typeof candidate.arguments === "string";
     });
     return found
@@ -179,6 +231,26 @@ export async function testFunctionCalling(
   }
 }
 
+interface SseFrame {
+  eventName: string | null;
+  data: string;
+}
+
+function parseSseFrame(block: string): SseFrame {
+  let eventName: string | null = null;
+  const data: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (!line || line.startsWith(":")) continue;
+    const separator = line.indexOf(":");
+    const field = separator < 0 ? line : line.slice(0, separator);
+    let value = separator < 0 ? "" : line.slice(separator + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "event") eventName = value;
+    if (field === "data") data.push(value);
+  }
+  return { eventName, data: data.join("\n") };
+}
+
 export async function testResponsesStreaming(
   profile: ProviderProfile,
   apiKey: string
@@ -186,9 +258,10 @@ export async function testResponsesStreaming(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45_000);
   const eventTypes = new Set<string>();
-  let sawOutputDelta = false;
+  let sawOutputText = false;
   let sawCompleted = false;
-  let sawFailed = false;
+  let sawDoneMarker = false;
+  let terminalFailure: string | null = null;
 
   try {
     const response = await fetch(getResponsesEndpoint(profile.baseUrl), {
@@ -201,7 +274,7 @@ export async function testResponsesStreaming(
       body: JSON.stringify({
         model: profile.model,
         input: "Reply with exactly the text OK.",
-        max_output_tokens: 32,
+        max_output_tokens: 128,
         store: false,
         stream: true
       }),
@@ -221,9 +294,58 @@ export async function testResponsesStreaming(
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
+
+    const processBlock = (block: string): void => {
+      if (!block.trim()) return;
+      const frame = parseSseFrame(block);
+      if (frame.eventName) eventTypes.add(frame.eventName);
+      if (!frame.data) return;
+
+      if (frame.data.trim() === "[DONE]") {
+        sawDoneMarker = true;
+        return;
+      }
+
+      let event: Record<string, unknown> | null = null;
+      try {
+        event = asRecord(JSON.parse(frame.data));
+      } catch {
+        if (frame.eventName === "error") {
+          terminalFailure = safeErrorText(frame.data);
+        }
+        return;
+      }
+      if (!event) return;
+
+      const type = typeof event.type === "string" ? event.type : frame.eventName;
+      if (type) eventTypes.add(type);
+
+      const embeddedError = providerError(event);
+      if (embeddedError || type === "error") {
+        terminalFailure = embeddedError || "The provider emitted an SSE error event.";
+        return;
+      }
+
+      if (type === "response.output_text.delta" && typeof event.delta === "string" && event.delta.length > 0) {
+        sawOutputText = true;
+      }
+      if (type === "response.output_text.done" && typeof event.text === "string" && event.text.length > 0) {
+        sawOutputText = true;
+      }
+      if (type === "response.completed") {
+        sawCompleted = true;
+        if (extractText(asRecord(event.response) || event).trim()) sawOutputText = true;
+      }
+      if (type === "response.failed" || type === "response.incomplete") {
+        const responseObject = asRecord(event.response);
+        const detail = responseObject ? providerError(responseObject) : null;
+        terminalFailure = detail || "The provider emitted " + type + ".";
+      }
+    };
+
     let buffer = "";
     try {
-      while (!sawCompleted && !sawFailed) {
+      while (!sawCompleted && !terminalFailure && !sawDoneMarker) {
         const result = await reader.read();
         if (result.done) break;
 
@@ -233,44 +355,44 @@ export async function testResponsesStreaming(
           if (!match || match.index === undefined) break;
           const block = buffer.slice(0, match.index);
           buffer = buffer.slice(match.index + match[0].length);
-
-          const data = block
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => line.slice(5).trim())
-            .join("\n");
-          if (!data || data === "[DONE]") continue;
-
-          let event: Record<string, unknown>;
-          try {
-            const parsed: unknown = JSON.parse(data);
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-            event = parsed as Record<string, unknown>;
-          } catch {
-            continue;
-          }
-
-          if (typeof event.type === "string") {
-            eventTypes.add(event.type);
-            if (event.type === "response.output_text.delta") sawOutputDelta = true;
-            if (event.type === "response.completed") sawCompleted = true;
-            if (event.type === "response.failed") sawFailed = true;
-          }
+          processBlock(block);
+          if (sawCompleted || terminalFailure || sawDoneMarker) break;
         }
       }
+      buffer += decoder.decode();
+      if (buffer.trim() && !sawCompleted && !terminalFailure) processBlock(buffer);
     } finally {
       await reader.cancel().catch(() => undefined);
     }
 
-    if (sawFailed) throw new Error("The provider emitted response.failed during the streaming probe.");
-    if (!sawCompleted) throw new Error("The SSE stream ended without response.completed.");
-    if (!sawOutputDelta) throw new Error("The stream completed without response.output_text.delta.");
+    if (terminalFailure) {
+      throw new Error(terminalFailure + " Events observed: " + ([...eventTypes].join(", ") || "none") + ".");
+    }
+    if (sawCompleted) {
+      if (!sawOutputText) {
+        throw new Error("The stream emitted response.completed but no assistant text. Events observed: " + ([...eventTypes].join(", ") || "none") + ".");
+      }
+      return {
+        ok: true,
+        message: "Responses SSE delivered assistant text and response.completed.",
+        eventTypes: [...eventTypes]
+      };
+    }
 
-    return {
-      ok: true,
-      message: "Responses API SSE delivered output_text delta and response.completed events.",
-      eventTypes: [...eventTypes]
-    };
+    // Some OpenAI-compatible gateways terminate a valid stream with [DONE] instead
+    // of the Open Responses response.completed event. Accept that only if text arrived.
+    if (sawDoneMarker && sawOutputText) {
+      return {
+        ok: true,
+        message: "Responses SSE delivered assistant text and the [DONE] terminator (gateway compatibility mode; response.completed was omitted).",
+        eventTypes: [...eventTypes, "[DONE]"]
+      };
+    }
+
+    throw new Error(
+      "The SSE stream ended without a recognized terminal event or [DONE] after assistant text. Events observed: " +
+      ([...eventTypes].join(", ") || "none") + "."
+    );
   } catch (error) {
     return {
       ok: false,
