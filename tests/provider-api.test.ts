@@ -103,7 +103,7 @@ describe("Responses API compatibility probes", () => {
     expect(result.outputText).toBe("OK");
   });
 
-  it("uses a portable required-tool probe without strict mode and validates arguments", async () => {
+  it("uses the Responses API default tool choice without strict mode and validates arguments", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       status: "completed",
       output: [{
@@ -123,12 +123,13 @@ describe("Responses API compatibility probes", () => {
     expect(result.message).toMatch(/valid Responses API function_call/);
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const body = JSON.parse(String(request.body)) as Record<string, unknown>;
-    expect(body.tool_choice).toBe("required");
+    expect(body.tool_choice).toBeUndefined();
     expect(body.tools).toEqual([expect.objectContaining({
       type: "function",
       name: "codex_3p_automation_probe"
     })]);
     expect(JSON.stringify(body.tools)).not.toContain('"strict"');
+    expect(JSON.stringify(body.tools)).not.toContain('"additionalProperties"');
   });
 
   it("rejects a function_call whose arguments do not satisfy the probe", async () => {
