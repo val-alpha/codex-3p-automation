@@ -37,7 +37,7 @@ Despite the enum name, this does **not** disable automatic or manual compaction.
 
 This avoids sending a `compaction_trigger` item to third-party endpoints that accept ordinary Responses requests but do not implement Codex remote compaction V2. It also avoids relying on the legacy `/responses/compact` endpoint. The model still needs to accept normal generation requests, and compaction uses the configured model/provider's ordinary token limits and billing.
 
-Do not set the global `remote_compaction_v2` feature flag to false as a workaround: that selects the legacy remote-compaction path rather than Codex's supported local fallback.
+Do not set the global `remote_compaction_v2` feature flag to false as a workaround: that selects the legacy remote-compaction path rather than Codex's supported local fallback. Use `npm start -- reapply` to regenerate the managed provider block from the saved profile without re-entering the API key; the command retains the existing encrypted credential and refuses to overwrite external config edits.
 
 ## Reasoning and token budgets
 
