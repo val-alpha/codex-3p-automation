@@ -65,36 +65,59 @@ function lengthBudgetHint(finishReason: unknown): string {
     : "";
 }
 
+function hasReasoningParameters(body: Record<string, unknown>): boolean {
+  return body.reasoning !== undefined || body.reasoning_effort !== undefined;
+}
+
+function withoutReasoningParameters(body: Record<string, unknown>): Record<string, unknown> {
+  const fallback = { ...body };
+  delete fallback.reasoning;
+  delete fallback.reasoning_effort;
+  return fallback;
+}
+
+function isUnsupportedReasoningParameterError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return lower.includes("reasoning") &&
+    (lower.includes("unsupported") || lower.includes("unknown") ||
+     lower.includes("unrecognized") || lower.includes("not supported"));
+}
+
 async function postChatCompletions(
   profile: ProviderProfile,
   apiKey: string,
   body: Record<string, unknown>
 ): Promise<{ payload: Record<string, unknown>; status: number }> {
-  const response = await fetch(getChatCompletionsEndpoint(profile.baseUrl), {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + apiKey,
-      "Content-Type": "application/json",
-      Accept: "application/json"
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000)
-  });
-  const raw = await response.text();
-  let payload: Record<string, unknown> | null = null;
-  try {
-    payload = asRecord(JSON.parse(raw));
-  } catch {
-    // Report a bounded upstream diagnostic below.
-  }
-  if (!response.ok) {
-    throw new Error("HTTP " + response.status + ": " + getErrorMessage(payload, raw, apiKey));
-  }
-  if (!payload) throw new Error("The Chat Completions endpoint returned invalid JSON.");
-  if (payload.error) throw new Error("Provider error: " + getErrorMessage(payload, raw, apiKey));
-  return { payload, status: response.status };
-}
+  const send = async (requestBody: Record<string, unknown>) => {
+    const response = await fetch(getChatCompletionsEndpoint(profile.baseUrl), {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(45_000)
+    });
+    const raw = await response.text();
+    let payload: Record<string, unknown> | null = null;
+    try { payload = asRecord(JSON.parse(raw)); } catch { /* bounded diagnostic below */ }
+    if (!response.ok) throw new Error("HTTP " + response.status + ": " + getErrorMessage(payload, raw, apiKey));
+    if (!payload) throw new Error("The Chat Completions endpoint returned invalid JSON.");
+    if (payload.error) throw new Error("Provider error: " + getErrorMessage(payload, raw, apiKey));
+    return { payload, status: response.status };
+  };
 
+  try {
+    return await send(body);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!hasReasoningParameters(body) || !isUnsupportedReasoningParameterError(message)) throw error;
+    // Retry only after an explicit unsupported-parameter response. This keeps
+    // non-reasoning OpenAI-compatible providers usable.
+    return send(withoutReasoningParameters(body));
+  }
+}
 function getFirstChoice(payload: Record<string, unknown>): Record<string, unknown> | null {
   const choices = payload.choices;
   if (!Array.isArray(choices) || choices.length === 0) return null;
