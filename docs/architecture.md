@@ -5,7 +5,7 @@
 1. The CLI collects the provider endpoint, model ID, and API key.
 2. The key is encrypted by Windows DPAPI and stored below `%LOCALAPPDATA%\\Codex3PAutomation\\credentials`.
 3. A PowerShell token helper is written locally. It reads the DPAPI ciphertext, decrypts it for the current Windows user, and writes the token to stdout.
-4. The connection tester probes the provider's OpenAI Responses API before Codex config is changed.
+4. The connection tester probes non-streaming Responses inference and an SSE stream; the optional tool probe tests forced function calling. Codex config is not changed unless non-streaming and SSE probes pass.
 5. The config manager merges the custom provider into `CODEX_HOME/config.toml`, sets it as the default provider/model, and writes an audit backup plus restore state.
 6. Codex Desktop starts and invokes the token helper when provider authentication is needed.
 
@@ -16,7 +16,7 @@ The generated provider uses:
 - `wire_api = "responses"`
 - `base_url` set to the API root (for OpenRouter: `https://openrouter.ai/api/v1`)
 - `auth.command` for command-backed Bearer credentials
-- `requires_openai_auth = false`
+- `auth.command` is used without `env_key`, `experimental_bearer_token`, or `requires_openai_auth` (these auth mechanisms must not be combined)
 - `supports_websockets = false`
 - `supports_standalone_web_search = false`
 
