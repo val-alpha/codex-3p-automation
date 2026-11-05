@@ -11,24 +11,24 @@ export function normalizeBaseUrl(value: string): string {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("Base URL must not contain credentials, query parameters, or a fragment.");
   }
-  const hostname = parsed.hostname.replace("[", "").replace("]", "");
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(hostname))) {
-    throw new Error("Base URL must use HTTPS (HTTP is allowed only for localhost).");
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+  const localHosts = ["localhost", "127.0.0.1", "::1"];
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && localHosts.includes(hostname))) {
+    throw new Error("Base URL must use HTTPS. HTTP is allowed only for localhost.");
   }
   return trimmed;
 }
 
 export function getResponsesEndpoint(baseUrl: string): string {
   const normalized = normalizeBaseUrl(baseUrl);
-  return normalized.endsWith("/responses") ? normalized : `${normalized}/responses`;
+  return normalized.endsWith("/responses") ? normalized : normalized + "/responses";
 }
 
 function extractText(payload: Record<string, unknown>): string {
   if (typeof payload.output_text === "string") return payload.output_text;
-  const output = payload.output;
-  if (!Array.isArray(output)) return "";
+  if (!Array.isArray(payload.output)) return "";
   const chunks: string[] = [];
-  for (const item of output) {
+  for (const item of payload.output) {
     if (!item || typeof item !== "object") continue;
     const content = (item as Record<string, unknown>).content;
     if (!Array.isArray(content)) continue;
@@ -52,12 +52,11 @@ async function postResponses(
   profile: ProviderProfile,
   apiKey: string,
   body: Record<string, unknown>
-): Promise<{ response: Response; payload: Record<string, unknown> | null }> {
-  const endpoint = getResponsesEndpoint(profile.baseUrl);
-  const response = await fetch(endpoint, {
+): Promise<Record<string, unknown>> {
+  const response = await fetch(getResponsesEndpoint(profile.baseUrl), {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: "Bearer " + apiKey,
       "Content-Type": "application/json",
       Accept: "application/json"
     },
@@ -73,22 +72,26 @@ async function postResponses(
       payload = parsed as Record<string, unknown>;
     }
   } catch {
-    // Keep non-JSON error bodies available for a bounded, redacted diagnostic.
+    // A non-JSON body is reported below as a bounded diagnostic.
   }
 
   if (!response.ok) {
-    const message =
-      (payload?.error && typeof payload.error === "object" && "message" in payload.error &&
-        typeof (payload.error as { message?: unknown }).message === "string"
-        ? (payload.error as { message: string }).message
-        : raw) || response.statusText;
-    throw new Error(`HTTP ${response.status}: ${safeErrorText(message)}`);
+    const errorObject = payload?.error;
+    const errorMessage =
+      errorObject && typeof errorObject === "object" && "message" in errorObject &&
+      typeof (errorObject as { message?: unknown }).message === "string"
+        ? (errorObject as { message: string }).message
+        : raw || response.statusText;
+    throw new Error("HTTP " + response.status + ": " + safeErrorText(errorMessage));
   }
 
   if (!payload) {
-    throw new Error("The endpoint returned a successful status but the response body was not valid JSON.");
+    throw new Error("The endpoint returned HTTP success but the body was not valid JSON.");
   }
-  return { response, payload };
+  if (payload.error && typeof payload.error === "object") {
+    throw new Error("The provider returned an API error: " + safeErrorText(JSON.stringify(payload.error)));
+  }
+  return payload;
 }
 
 export async function testResponsesConnection(
@@ -97,20 +100,17 @@ export async function testResponsesConnection(
 ): Promise<ConnectionTestResult> {
   const endpoint = getResponsesEndpoint(profile.baseUrl);
   try {
-    const { response, payload } = await postResponses(profile, apiKey, {
+    const payload = await postResponses(profile, apiKey, {
       model: profile.model,
       input: "Reply with exactly the text OK.",
       max_output_tokens: 64,
       store: false,
       stream: false
     });
-    const text = extractText(payload ?? {});
-    if (typeof payload?.error === "object" && payload.error !== null) {
-      throw new Error("The provider returned an API error in a successful HTTP response.");
-    }
+    const text = extractText(payload);
     return {
       ok: true,
-      status: response.status,
+      status: 200,
       model: profile.model,
       endpoint,
       message: text ? "Responses API inference succeeded." : "Responses API returned HTTP success; no output_text was found.",
@@ -132,7 +132,7 @@ export async function testFunctionCalling(
 ): Promise<{ ok: boolean; message: string }> {
   const functionName = "codex_3p_automation_probe";
   try {
-    const { payload } = await postResponses(profile, apiKey, {
+    const payload = await postResponses(profile, apiKey, {
       model: profile.model,
       input: "Call the codex_3p_automation_probe function with ok set to true. Do not answer in text.",
       max_output_tokens: 128,
@@ -155,15 +155,16 @@ export async function testFunctionCalling(
       ]
     });
 
-    const output = payload?.output;
+    const output = payload.output;
     const found = Array.isArray(output) && output.some((item) => {
       if (!item || typeof item !== "object") return false;
       const candidate = item as Record<string, unknown>;
-      return candidate.type === "function_call" && candidate.name === functionName;
+      return candidate.type === "function_call" && candidate.name === functionName &&
+        typeof candidate.arguments === "string";
     });
     return found
-      ? { ok: true, message: "The model returned the required Responses API function_call item." }
-      : { ok: false, message: "The request succeeded, but no function_call item was returned. The provider/model may not support this tool schema or forced tool choice." };
+      ? { ok: true, message: "The model returned a Responses API function_call item." }
+      : { ok: false, message: "The request succeeded, but no matching function_call item was returned. Tool calling may not be supported by this model/provider." };
   } catch (error) {
     return {
       ok: false,
@@ -176,12 +177,15 @@ export async function testResponsesStreaming(
   profile: ProviderProfile,
   apiKey: string
 ): Promise<{ ok: boolean; message: string; eventTypes: string[] }> {
-  const endpoint = getResponsesEndpoint(profile.baseUrl);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45_000);
+  const eventTypes = new Set<string>();
+  let sawOutputDelta = false;
+  let sawCompleted = false;
+  let sawFailed = false;
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(getResponsesEndpoint(profile.baseUrl), {
       method: "POST",
       headers: {
         Authorization: "Bearer " + apiKey,
@@ -202,9 +206,7 @@ export async function testResponsesStreaming(
       const raw = await response.text();
       throw new Error("HTTP " + response.status + ": " + safeErrorText(raw || response.statusText));
     }
-    if (!response.body) {
-      throw new Error("The provider returned no streaming response body.");
-    }
+    if (!response.body) throw new Error("The provider returned no streaming response body.");
 
     const contentType = response.headers.get("content-type") || "";
     if (!contentType.toLowerCase().includes("text/event-stream")) {
@@ -214,67 +216,60 @@ export async function testResponsesStreaming(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    const eventTypes = new Set<string>();
-    let sawOutputDelta = false;
-    let completed = false;
-
     try {
-      while (!completed && eventTypes.size < 80) {
+      while (!sawCompleted && !sawFailed) {
         const result = await reader.read();
         if (result.done) break;
-        buffer += decoder.decode(result.value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() || "";
 
-        for (const line of lines) {
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (!data || data === "[DONE]") {
-            if (data === "[DONE]") completed = true;
+        buffer += decoder.decode(result.value, { stream: true });
+        while (true) {
+          const match = /\r?\n\r?\n/.exec(buffer);
+          if (!match || match.index === undefined) break;
+          const block = buffer.slice(0, match.index);
+          buffer = buffer.slice(match.index + match[0].length);
+
+          const data = block
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim())
+            .join("\n");
+          if (!data || data === "[DONE]") continue;
+
+          let event: Record<string, unknown>;
+          try {
+            const parsed: unknown = JSON.parse(data);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+            event = parsed as Record<string, unknown>;
+          } catch {
             continue;
           }
 
-          try {
-            const parsed: unknown = JSON.parse(data);
-            if (!parsed || typeof parsed !== "object") continue;
-            const type = (parsed as Record<string, unknown>).type;
-            if (typeof type === "string") {
-              eventTypes.add(type);
-              if (type === "response.output_text.delta") sawOutputDelta = true;
-              if (type === "response.completed" || type === "response.failed") completed = true;
-            }
-          } catch {
-            // Ignore non-JSON keepalive or provider-specific SSE data frames.
+          if (typeof event.type === "string") {
+            eventTypes.add(event.type);
+            if (event.type === "response.output_text.delta") sawOutputDelta = true;
+            if (event.type === "response.completed") sawCompleted = true;
+            if (event.type === "response.failed") sawFailed = true;
           }
         }
-
-          }
+      }
     } finally {
       await reader.cancel().catch(() => undefined);
     }
 
-    if (!sawOutputDelta) {
-      throw new Error("The stream completed without a response.output_text.delta event.");
-    }
-    if (!eventTypes.has("response.completed")) {
-      throw new Error("The stream ended without a response.completed event.");
-    }
-    if (eventTypes.has("response.failed")) {
-      throw new Error("The provider emitted response.failed during the streaming probe.");
-    }
+    if (sawFailed) throw new Error("The provider emitted response.failed during the streaming probe.");
+    if (!sawCompleted) throw new Error("The SSE stream ended without response.completed.");
+    if (!sawOutputDelta) throw new Error("The stream completed without response.output_text.delta.");
 
     return {
       ok: true,
-      message: sawOutputDelta
-        ? "Responses API SSE stream delivered text delta events."
-        : "Responses API SSE lifecycle events were received.",
+      message: "Responses API SSE delivered output_text delta and response.completed events.",
       eventTypes: [...eventTypes]
     };
   } catch (error) {
     return {
       ok: false,
       message: error instanceof Error ? error.message : "Unknown streaming error.",
-      eventTypes: []
+      eventTypes: [...eventTypes]
     };
   } finally {
     clearTimeout(timeout);
