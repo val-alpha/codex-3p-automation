@@ -5,7 +5,7 @@
 1. The CLI collects the provider endpoint, model ID, and API key.
 2. The key is encrypted by Windows DPAPI and stored below `%LOCALAPPDATA%\\Codex3PAutomation\\credentials`.
 3. A PowerShell token helper is written locally. It reads the DPAPI ciphertext, decrypts it for the current Windows user, and writes the token to stdout.
-4. The connection tester probes non-streaming Responses inference and an SSE stream; the optional tool probe tests forced function calling. Codex config is not changed unless non-streaming and SSE probes pass.
+4. The connection tester requires non-streaming Responses inference, a complete SSE text stream ending in response.completed, and a forced function-call response before Codex config is changed.
 5. The config manager merges the custom provider into `CODEX_HOME/config.toml`, sets it as the default provider/model, and writes an audit backup plus restore state.
 6. Codex Desktop starts and invokes the token helper when provider authentication is needed.
 
