@@ -5,7 +5,7 @@
 1. The CLI collects the provider endpoint, model ID, and API key.
 2. The key is encrypted by Windows DPAPI and stored below `%LOCALAPPDATA%\\Codex3PAutomation\\credentials`.
 3. A PowerShell token helper is written locally. It reads the DPAPI ciphertext, decrypts it for the current Windows user, and writes the token to stdout.
-4. The connection tester requires non-streaming Responses inference, a complete SSE text stream ending in response.completed, and a forced function-call response before Codex config is changed.
+4. The connection tester requires non-streaming assistant text, an SSE stream that returns assistant text and terminates with response.completed (or, for compatible gateways, [DONE]), and a forced function-call response before Codex config is changed. It accepts the SSE event name from the event: frame header when a gateway omits type from the JSON payload, and flushes a final unterminated frame. An HTTP 200 with no assistant text is a failure.
 5. The config manager merges the custom provider into `CODEX_HOME/config.toml`, sets it as the default provider/model, and writes an audit backup plus restore state.
 6. Codex Desktop starts and invokes the token helper when provider authentication is needed.
 
@@ -32,5 +32,5 @@ TOML comments and whitespace are not preserved when the file is parsed and reser
 
 - Windows is the supported runtime because the credential backend relies on DPAPI.
 - OpenRouter and other OpenAI Responses-compatible HTTP endpoints are supported. Chat Completions and Anthropic Messages require separate adapters and are not silently translated.
-- The tool-call probe is a compatibility test, not a guarantee that every Codex tool, model feature, or Desktop surface works with every provider.
+- The provider and model are not hard-coded; any upstream that implements the OpenAI Responses API and passes the live probes can be configured. The tool-call probe is a compatibility test, not a guarantee that every Codex tool, model feature, or Desktop surface works with every provider. Chat Completions-only and Anthropic Messages-only APIs still need a translation adapter because Codex sends Responses API requests.
 - Codex Desktop model-picker presentation remains owned by Codex. This project does not patch its binaries or internal app data.
