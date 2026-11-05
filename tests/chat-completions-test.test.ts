@@ -78,6 +78,28 @@ describe("Chat Completions compatibility probes", () => {
     expect(result.message).toContain("consumed by reasoning");
   });
 
+  it("retries streaming inference without reasoning when the provider rejects it", async () => {
+    const stream = [
+      'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"OK"},"finish_reason":null}]}',
+      "data: [DONE]",
+      ""
+    ].join("\n\n");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Unsupported parameter: reasoning" } }), {
+        status: 400, headers: { "content-type": "application/json" }
+      }))
+      .mockResolvedValueOnce(new Response(stream, {
+        status: 200, headers: { "content-type": "text/event-stream" }
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await testChatCompletionsStreaming(profile, "test-key");
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retry = JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body));
+    expect(retry.reasoning).toBeUndefined();
+    expect(retry.max_tokens).toBe(CHAT_COMPLETIONS_PROBE_MAX_TOKENS);
+  });
+
   it("validates streaming text and the Chat Completions [DONE] terminator", async () => {
     const body = [
       'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"O"},"finish_reason":null}]}',
