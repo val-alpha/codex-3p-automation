@@ -121,6 +121,12 @@ API keys are only accepted through the masked prompt, not command-line flags.
 - Reasoning behavior, image support, context limits and model-specific features still depend on the upstream implementation. The Chat Completions bridge supports ordinary and namespace-wrapped function tools, but not hosted Responses tools such as web search, file search, code interpreter, or computer use. Custom/freeform tools inside namespaces are not translated. `previous_response_id` context is held in memory and is lost when the bridge process stops.
 - If a future Codex release rejects the config, use `restore` and check the current Codex config schema before retrying.
 
+## Auto-compaction with third-party providers
+
+The generated Codex provider sets `capabilities.remote_compaction = "unsupported"`. This **does not turn off auto-compact**. It tells Codex to use its built-in summarization flow instead of sending the provider's API a Codex-specific remote compaction request. The selected model still performs the summary through an ordinary generation request, so compaction uses the provider's normal context/output limits and may incur normal token charges.
+
+This setting is applied for both direct Responses and Chat Completions bridge profiles. After updating an existing installation, rerun `npm start -- setup`, restart Codex Desktop, and test in a new conversation. See [the architecture notes](docs/architecture.md#auto-compaction-for-third-party-providers) and [provider compatibility guide](docs/provider-compatibility.md#auto-compaction-for-third-party-providers).
+
 ## Security model
 
 The key is encrypted with Windows DPAPI for the current Windows user and decrypted only by a local PowerShell helper when Codex requests a provider token. The credential and helper files live in the user's Local AppData directory. In Chat Completions mode, Codex sends that Bearer token to the bridge over loopback HTTP; the bridge forwards it to the configured upstream provider and never logs it. The bridge binds to `127.0.0.1`, not a LAN/public interface. DPAPI is user-scoped at-rest protection, not protection against malware or another process running as the same user.
