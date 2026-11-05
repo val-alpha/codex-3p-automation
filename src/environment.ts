@@ -68,7 +68,8 @@ export function resolveTokenCountOption(
   options: CliOptions,
   optionName: string,
   environment: NodeJS.ProcessEnv,
-  environmentName: string
+  environmentName: string,
+  fallback?: number
 ): number | undefined {
   const cliValue = options[optionName];
   if (cliValue !== undefined) {
@@ -82,7 +83,7 @@ export function resolveTokenCountOption(
   if (environmentValue?.trim()) {
     return parseTokenCount(environmentValue, environmentName);
   }
-  return undefined;
+  return fallback;
 }
 
 export function validateCompactionSettings(
