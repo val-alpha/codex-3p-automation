@@ -1,7 +1,7 @@
 import type { ConnectionTestResult, ProviderProfile } from "./types.js";
 
 export function normalizeBaseUrl(value: string): string {
-  const trimmed = value.trim().replace(/\/+$/, "");
+  let trimmed = value.trim().replace(/\/+$/, "");
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
