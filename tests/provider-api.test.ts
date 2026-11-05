@@ -283,7 +283,7 @@ describe("Responses API compatibility probes", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("provider=Stealth");
     expect(result.message).toContain("Unsupported strict function schema");
-    expect(result.message).toContain("[API KEY REDACTED]");
+    expect(result.message).toContain("token=[API KEY REDACTED]");
     expect(result.message).not.toContain("sk-or-v1-secret-value");
   });
 
