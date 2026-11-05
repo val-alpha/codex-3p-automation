@@ -486,6 +486,7 @@ async function main(): Promise<void> {
       throw new Error("The saved provider is incomplete or config.toml has drifted. Run npm start -- status, then repair with npm start -- setup or restore.");
     }
 
+    await ensureCompatibilityProxy(state.profile);
     stdout.write("Using " + state.profile.name + " / " + state.profile.model + ". Launching Codex Desktop...\n");
     const launchResult = await launchCodexDesktop();
     stdout.write(launchResult.message + "\n");
@@ -505,9 +506,20 @@ async function main(): Promise<void> {
       await test(options);
       break;
     case "launch": {
+      const state = await getPersistedState();
+      if (state) await ensureCompatibilityProxy(state.profile);
       const result = await launchCodexDesktop();
       stdout.write(result.message + "\n");
       if (!result.launched) process.exitCode = 1;
+      break;
+    }
+    case "proxy-serve":
+      await serveProxyCommand();
+      break;
+    case "proxy-stop": {
+      const state = await getPersistedState();
+      if (state) await stopCompatibilityProxy(state.profile);
+      stdout.write("Managed local compatibility proxy stopped (when one was running).\n");
       break;
     }
     case "restore":
