@@ -61,7 +61,6 @@ function buildProviderConfig(
     name: profile.name,
     base_url: profile.baseUrl,
     wire_api: "responses",
-    requires_openai_auth: false,
     supports_websockets: false,
     supports_standalone_web_search: false,
     request_max_retries: 2,
