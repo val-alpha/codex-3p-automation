@@ -255,6 +255,9 @@ async function test(options: CliOptions): Promise<void> {
 
   stdout.write("Responses SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\n");
   stdout.write(streamingResult.message + "\n");
+  if (!streamingResult.ok && streamingResult.eventTypes.length > 0) {
+    stdout.write("Events observed: " + streamingResult.eventTypes.join(", ") + "\n");
+  }
   if (!result.ok || !streamingResult.ok) failed = true;
 
   if (options.tools === true) {
