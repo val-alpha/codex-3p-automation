@@ -80,15 +80,43 @@ function getOutputItems(payload: Record<string, unknown>): unknown[] {
 
 function responseShape(payload: Record<string, unknown>): string {
   const status = typeof payload.status === "string" ? payload.status : "not provided";
+  const incomplete = asRecord(payload.incomplete_details);
+  const usage = asRecord(payload.usage);
+  const outputDetails = usage ? asRecord(usage.output_tokens_details) : null;
+  const outputTokens = usage && typeof usage.output_tokens === "number" ? String(usage.output_tokens) : "unknown";
+  const reasoningTokens = outputDetails && typeof outputDetails.reasoning_tokens === "number"
+    ? String(outputDetails.reasoning_tokens)
+    : "unknown";
   const items = getOutputItems(payload);
   const types = [...new Set(items.map((item) => asRecord(item)?.type).filter(
     (type): type is string => typeof type === "string"
   ))];
   return "Response details: status=" + status +
+    "; incomplete reason=" + (typeof incomplete?.reason === "string" ? incomplete.reason : "not provided") +
+    "; output tokens=" + outputTokens +
+    "; reasoning tokens=" + reasoningTokens +
     "; output item types=" + (types.length ? types.join(",") : "none") +
     "; fields=" + Object.keys(payload).filter((key) =>
-      ["id", "object", "status", "output", "output_text", "error", "usage", "response"].includes(key)
+      ["id", "object", "status", "incomplete_details", "output", "output_text", "error", "usage", "response"].includes(key)
     ).join(",");
+}
+
+function buildProbeBody(
+  profile: ProviderProfile,
+  input: string,
+  maxOutputTokens: number,
+  stream: boolean
+): Record<string, unknown> {
+  return {
+    model: profile.model,
+    input,
+    max_output_tokens: maxOutputTokens,
+    // Compatibility checks should test the transport, not spend the entire small
+    // probe budget on hidden thinking. OpenRouter counts reasoning against this cap.
+    reasoning: { effort: "minimal" },
+    store: false,
+    stream
+  };
 }
 
 function safeErrorText(value: string): string {
@@ -151,13 +179,12 @@ export async function testResponsesConnection(
 ): Promise<ConnectionTestResult> {
   const endpoint = getResponsesEndpoint(profile.baseUrl);
   try {
-    const result = await postResponses(profile, apiKey, {
-      model: profile.model,
-      input: "Reply with exactly the text OK.",
-      max_output_tokens: 128,
-      store: false,
-      stream: false
-    });
+    const result = await postResponses(profile, apiKey, buildProbeBody(
+      profile,
+      "Reply with exactly the text OK.",
+      256,
+      false
+    ));
     const text = extractText(result.payload);
     if (!text.trim()) {
       return {
@@ -165,7 +192,9 @@ export async function testResponsesConnection(
         status: result.status,
         model: profile.model,
         endpoint,
-        message: "The endpoint returned HTTP success, but no assistant text was found. " + responseShape(result.payload)
+        message: "The endpoint returned HTTP success, but no assistant text was found. " +
+          responseShape(result.payload) +
+          " The compatibility probe requested reasoning effort=minimal and max_output_tokens=256."
       };
     }
     return {
@@ -193,11 +222,12 @@ export async function testFunctionCalling(
   const functionName = "codex_3p_automation_probe";
   try {
     const result = await postResponses(profile, apiKey, {
-      model: profile.model,
-      input: "Call the codex_3p_automation_probe function with ok set to true. Do not answer in text.",
-      max_output_tokens: 128,
-      store: false,
-      stream: false,
+      ...buildProbeBody(
+        profile,
+        "Call the codex_3p_automation_probe function with ok set to true. Do not answer in text.",
+        256,
+        false
+      ),
       tool_choice: { type: "function", name: functionName },
       tools: [
         {
@@ -271,13 +301,12 @@ export async function testResponsesStreaming(
         "Content-Type": "application/json",
         Accept: "text/event-stream"
       },
-      body: JSON.stringify({
-        model: profile.model,
-        input: "Reply with exactly the text OK.",
-        max_output_tokens: 128,
-        store: false,
-        stream: true
-      }),
+      body: JSON.stringify(buildProbeBody(
+        profile,
+        "Reply with exactly the text OK.",
+        256,
+        true
+      )),
       signal: controller.signal
     });
 
@@ -339,7 +368,9 @@ export async function testResponsesStreaming(
       if (type === "response.failed" || type === "response.incomplete") {
         const responseObject = asRecord(event.response);
         const detail = responseObject ? providerError(responseObject) : null;
-        terminalFailure = detail || "The provider emitted " + type + ".";
+        const incomplete = responseObject ? asRecord(responseObject.incomplete_details) : null;
+        const reason = typeof incomplete?.reason === "string" ? " (reason: " + incomplete.reason + ")" : "";
+        terminalFailure = detail || "The provider emitted " + type + reason + ".";
       }
     };
 
