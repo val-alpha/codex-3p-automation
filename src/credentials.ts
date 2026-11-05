@@ -61,6 +61,39 @@ function runPowerShell(script: string, stdin?: string): Promise<string> {
   });
 }
 
+export async function protectLocalSecret(secret: Buffer): Promise<Buffer> {
+  if (process.platform !== "win32") return secret;
+  const script = `
+$ErrorActionPreference = 'Stop'
+$plain = [Console]::In.ReadToEnd()
+if ([string]::IsNullOrWhiteSpace($plain)) { throw 'Empty secret input.' }
+$secure = ConvertTo-SecureString -String $plain -AsPlainText -Force
+$cipher = ConvertFrom-SecureString -SecureString $secure
+[Console]::Out.Write($cipher)
+`;
+  return Buffer.from(await runPowerShell(script, secret.toString("base64")), "utf8");
+}
+
+export async function unprotectLocalSecret(encrypted: Buffer): Promise<Buffer> {
+  if (process.platform !== "win32") return encrypted;
+  const script = `
+$ErrorActionPreference = 'Stop'
+$cipher = [Console]::In.ReadToEnd().Trim()
+if ([string]::IsNullOrWhiteSpace($cipher)) { throw 'Empty encrypted secret.' }
+$secure = ConvertTo-SecureString -String $cipher
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+  [Console]::Out.Write($plain)
+}
+finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+}
+`;
+  const base64 = await runPowerShell(script, encrypted.toString("utf8"));
+  return Buffer.from(base64, "base64");
+}
+
 export async function storeApiKey(profileId: string, apiKey: string): Promise<void> {
   assertWindows();
   if (!apiKey.trim()) {
