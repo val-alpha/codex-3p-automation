@@ -10,6 +10,10 @@
 6. The bridge keeps a bounded, in-memory mapping of generated `response.id` values to Chat message history so subsequent `previous_response_id` requests can continue tool and conversation turns. This state is lost when the bridge stops.
 7. The config manager merges the provider into `CODEX_HOME/config.toml`, sets the selected model as default, and records a baseline backup and restore state. Codex Desktop starts after the bridge is healthy.
 
+## Config normalization on Windows
+
+The config generator treats `model`, `model_provider`, and `model_reasoning_effort` as root-level Codex settings. When reapplying a saved provider, it removes stale `model` and `model_provider` entries found inside `[windows]` because Codex interprets those as `windows.model` and `windows.model_provider` and ignores them. Other `[windows]` settings, including valid sandbox settings, are preserved.
+
 ## Codex provider shape
 
 The generated provider uses:
