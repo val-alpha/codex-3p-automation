@@ -4,7 +4,7 @@ import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, r
 import { applyCodexConfig, getPersistedState, restoreCodexConfig } from "./codex-config.js";
 import { launchCodexDesktop } from "./desktop.js";
 import { getCodexConfigPath } from "./paths.js";
-import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection } from "./provider-test.js";
+import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection, testResponsesStreaming } from "./provider-test.js";
 import type { CliOptions, ProviderProfile, ReasoningEffort } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -161,6 +161,11 @@ async function setup(options: CliOptions): Promise<void> {
     throw new Error("Provider connection test failed: " + result.message + ". No Codex config was changed.");
   }
   stdout.write("Responses API: OK (" + result.message + ")\n");
+  const streamingResult = await testResponsesStreaming(profile, apiKey);
+  if (!streamingResult.ok) {
+    throw new Error("Responses API streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
+  }
+  stdout.write("Responses SSE: OK (" + streamingResult.message + ")\\n");
 
   await ensureAppDirectories();
   const previousState = await getPersistedState();
@@ -222,19 +227,26 @@ async function test(options: CliOptions): Promise<void> {
   if (!state) throw new Error("No active provider profile. Run setup first.");
   const apiKey = await readApiKey(state.profile.id);
   const result = await testResponsesConnection(state.profile, apiKey);
-  stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\n");
-  stdout.write("Endpoint: " + result.endpoint + "\n");
-  stdout.write("Model: " + result.model + "\n");
-  stdout.write("Result: " + result.message + "\n");
-  if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\r?\n/g, " ").slice(0, 160) + "\n");
+  const streamingResult = await testResponsesStreaming(state.profile, apiKey);
+  let failed = false;
+
+  stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\\n");
+  stdout.write("Endpoint: " + result.endpoint + "\\n");
+  stdout.write("Model: " + result.model + "\\n");
+  stdout.write("Result: " + result.message + "\\n");
+  if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\\r?\\n/g, " ").slice(0, 160) + "\\n");
+
+  stdout.write("Responses SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\\n");
+  stdout.write(streamingResult.message + "\\n");
+  if (!result.ok || !streamingResult.ok) failed = true;
 
   if (options.tools === true) {
     const toolResult = await testFunctionCalling(state.profile, apiKey);
-    stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\n");
-    stdout.write(toolResult.message + "\n");
-    if (!toolResult.ok) process.exitCode = 2;
+    stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\\n");
+    stdout.write(toolResult.message + "\\n");
+    if (!toolResult.ok) failed = true;
   }
-  if (!result.ok) process.exitCode = 1;
+  if (failed) process.exitCode = 1;
 }
 
 async function restore(force: boolean): Promise<void> {
