@@ -37,7 +37,8 @@ function parseConfig(text: string): Record<string, unknown> {
 export function buildProviderConfig(
   currentText: string,
   profile: ProviderProfile,
-  helperPath: string
+  helperPath: string,
+  previousManagedProviderId?: string
 ): string {
   const config = parseConfig(currentText);
   const existingProviders = config.model_providers;
@@ -49,6 +50,9 @@ export function buildProviderConfig(
   }
 
   const providers = { ...(existingProviders as Record<string, unknown> | undefined) };
+  if (previousManagedProviderId && previousManagedProviderId !== profile.id && previousManagedProviderId.startsWith("codex-3p-")) {
+    delete providers[previousManagedProviderId];
+  }
   if (providers[profile.id] !== undefined) {
     // This identifier is reserved for this tool. Do not overwrite a user-defined entry silently.
     const existing = providers[profile.id] as Record<string, unknown> | null;
@@ -122,7 +126,7 @@ export async function applyCodexConfig(profile: ProviderProfile, helperPath: str
     });
   }
 
-  const nextText = buildProviderConfig(currentText, profile, helperPath);
+  const nextText = buildProviderConfig(currentText, profile, helperPath, existingState?.profile.id);
   const original = existingState
     ? {
         originalConfigExists: existingState.originalConfigExists,
