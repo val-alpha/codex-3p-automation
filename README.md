@@ -126,7 +126,7 @@ API keys are only accepted through the masked prompt, not command-line flags.
 
 The generated Codex provider sets `capabilities.remote_compaction = "unsupported"`. This **does not turn off auto-compact**. It tells Codex to use its built-in summarization flow instead of sending the provider's API a Codex-specific remote compaction request. The selected model still performs the summary through an ordinary generation request, so compaction uses the provider's normal context/output limits and may incur normal token charges.
 
-This setting is applied for both direct Responses and Chat Completions bridge profiles. After updating an existing installation, rerun `npm start -- setup`, restart Codex Desktop, and test in a new conversation. See [the architecture notes](docs/architecture.md#auto-compaction-for-third-party-providers) and [provider compatibility guide](docs/provider-compatibility.md#auto-compaction-for-third-party-providers).
+This setting is applied for both direct Responses and Chat Completions bridge profiles. After updating an existing installation, run `npm start -- reapply` to refresh the saved provider config without re-entering the API key, restart Codex Desktop, and test in a new conversation. See [the architecture notes](docs/architecture.md#auto-compaction-for-third-party-providers) and [provider compatibility guide](docs/provider-compatibility.md#auto-compaction-for-third-party-providers).
 
 ## Security model
 
