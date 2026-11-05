@@ -17,6 +17,12 @@ function runPowerShell(script: string): Promise<string> {
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(script)],
       { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
     );
+    if (!child.stdout || !child.stderr) {
+      child.kill();
+      reject(new Error("PowerShell process did not expose the expected output streams."));
+      return;
+    }
+
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
