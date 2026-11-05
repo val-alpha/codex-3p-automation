@@ -142,8 +142,11 @@ async function setup(options: CliOptions): Promise<void> {
   const name = await promptLine("Provider name", optionString(options, "name", "OpenRouter"));
   const providerId = normalizeProviderId(optionString(options, "provider-id", "openrouter"));
   const baseUrl = normalizeBaseUrl(await promptLine("API base URL", optionString(options, "base-url", DEFAULT_BASE_URL)));
-  const model = await promptLine("Model ID", optionString(options, "model", DEFAULT_MODEL));
-  if (!model || /\s/.test(model)) throw new Error("Model ID cannot be empty or contain whitespace.");
+  const modelDefault = resolveModelOption(options, process.env);
+  const model = await promptLine("Model ID", modelDefault || undefined);
+  if (!model || /\s/.test(model)) {
+    throw new Error("Model ID is required and cannot contain whitespace. Set CODEX_MODEL in .env or pass --model <id>.");
+  }
 
   const effortInput = optionString(options, "reasoning", "high").toLowerCase();
   if (!isReasoningEffort(effortInput)) {
