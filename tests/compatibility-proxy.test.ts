@@ -117,6 +117,37 @@ describe("Responses to Chat Completions request translation", () => {
     expect(request.messages).toEqual([{ role: "user", content: "Call the tool" }]);
   });
 
+  it("maps Responses JSON schema output format to Chat Completions response_format", () => {
+    const request = responsesRequestToChatRequest({
+      model: profile.model,
+      input: "Return JSON",
+      text: {
+        format: {
+          type: "json_schema",
+          name: "answer",
+          strict: true,
+          schema: {
+            type: "object",
+            properties: { answer: { type: "string" } },
+            required: ["answer"]
+          }
+        }
+      }
+    });
+    expect(request.response_format).toEqual({
+      type: "json_schema",
+      json_schema: {
+        name: "answer",
+        strict: true,
+        schema: {
+          type: "object",
+          properties: { answer: { type: "string" } },
+          required: ["answer"]
+        }
+      }
+    });
+  });
+
   it("rejects unsupported built-in Responses tools instead of silently dropping them", () => {
     expect(() => responsesRequestToChatRequest({
       model: "stealth/crouton-alpha",
@@ -283,6 +314,95 @@ describe("local HTTP compatibility proxy", () => {
       expect(body).toContain("Hello ");
       expect(body).toContain("world");
       expect(body).toContain("event: response.completed");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("preserves assistant tool calls and tool output across previous_response_id", async () => {
+    const upstreamFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        model: profile.model,
+        choices: [{
+          finish_reason: "tool_calls",
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_weather",
+              type: "function",
+              function: { name: "get_weather", arguments: "{\"city\":\"Banjarbaru\"}" }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        model: profile.model,
+        choices: [{
+          finish_reason: "stop",
+          message: { role: "assistant", content: "It is 31 degrees." }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://openrouter.ai/")) return upstreamFetch(input, init);
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const server = createCompatibilityProxyServer(profile);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind.");
+    try {
+      const first = await originalFetch("http://127.0.0.1:" + address.port + "/v1/responses", {
+        method: "POST",
+        headers: { Authorization: "Bearer test-key", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: profile.model,
+          input: "What is the weather?",
+          tools: [{
+            type: "function",
+            name: "get_weather",
+            parameters: { type: "object", properties: { city: { type: "string" } } }
+          }]
+        })
+      });
+      const firstBody = await first.json() as Record<string, unknown>;
+      expect(firstBody.output).toEqual([expect.objectContaining({
+        type: "function_call",
+        call_id: "call_weather",
+        name: "get_weather"
+      })]);
+
+      const second = await originalFetch("http://127.0.0.1:" + address.port + "/v1/responses", {
+        method: "POST",
+        headers: { Authorization: "Bearer test-key", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          previous_response_id: firstBody.id,
+          input: [{
+            type: "function_call_output",
+            call_id: "call_weather",
+            output: "{\"temperature\":31}"
+          }]
+        })
+      });
+      expect(second.status).toBe(200);
+
+      const init = upstreamFetch.mock.calls[1]?.[1] as RequestInit;
+      const request = JSON.parse(String(init.body)) as Record<string, unknown>;
+      expect(request.messages).toEqual([
+        { role: "user", content: "What is the weather?" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: "call_weather",
+            type: "function",
+            function: { name: "get_weather", arguments: "{\"city\":\"Banjarbaru\"}" }
+          }]
+        },
+        { role: "tool", tool_call_id: "call_weather", content: "{\"temperature\":31}" }
+      ]);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
