@@ -1,6 +1,5 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { randomUUID } from "node:crypto";
 import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, storeApiKey, writeTokenHelper } from "./credentials.js";
 import { applyCodexConfig, getPersistedState, restoreCodexConfig } from "./codex-config.js";
 import { launchCodexDesktop } from "./desktop.js";
