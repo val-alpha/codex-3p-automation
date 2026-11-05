@@ -9,6 +9,10 @@ export interface ProviderProfile {
   reasoningEffort: ReasoningEffort;
   /** Legacy profiles without this field default to the direct Responses API path. */
   upstreamApi?: UpstreamApi;
+  /** Context window in tokens; stored with the provider profile and written to Codex root config. */
+  modelContextWindow?: number;
+  /** Auto-compaction threshold in tokens; Codex may clamp this to 90% of the resolved context window. */
+  modelAutoCompactTokenLimit?: number;
   /** Loopback port used only by the Chat Completions compatibility bridge. */
   proxyPort?: number;
   createdAt: string;
