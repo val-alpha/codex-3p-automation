@@ -83,6 +83,23 @@ describe("Codex context token settings", () => {
     )).toBeUndefined();
   });
 
+  it("uses the saved profile as fallback when no environment override is provided", () => {
+    expect(resolveTokenCountOption(
+      {},
+      "context-window",
+      {},
+      "CODEX_MODEL_CONTEXT_WINDOW",
+      256_000
+    )).toBe(256_000);
+    expect(resolveTokenCountOption(
+      {},
+      "context-window",
+      { CODEX_MODEL_CONTEXT_WINDOW: "auto" },
+      "CODEX_MODEL_CONTEXT_WINDOW",
+      256_000
+    )).toBeUndefined();
+  });
+
   it("rejects an auto-compact threshold at or above the known context window", () => {
     expect(() => validateCompactionSettings(128_000, 128_000)).toThrow(/lower than/);
     expect(() => validateCompactionSettings(128_000, 120_000)).not.toThrow();
