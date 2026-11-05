@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { ProviderProfile } from "./types.js";
 import { getChatCompletionsEndpoint } from "./chat-completions-test.js";
 import { getAppHome, getProxyPidPath } from "./paths.js";
-import { createCompactionKey, hasCompactionTrigger, makeCompactionItem, restoreCompactionInput } from "./remote-compaction.js";
+import { createCompactionKey, hasCompactionTrigger, loadCompactionKey, makeCompactionItem, restoreCompactionInput } from "./remote-compaction.js";
 
 type JsonRecord = Record<string, unknown>;
 type ChatMessage = JsonRecord;
@@ -1041,12 +1041,12 @@ async function handleResponses(
   }
 }
 
-export function createCompatibilityProxyServer(profile: ProviderProfile) {
+export function createCompatibilityProxyServer(profile: ProviderProfile, suppliedCompactionKey?: Buffer) {
   if ((profile.upstreamApi || "responses") !== "chat-completions") {
     throw new Error("The compatibility bridge can only be started for upstreamApi=chat-completions.");
   }
   const turns = new Map<string, StoredTurn>();
-  const compactionKey = createCompactionKey();
+  const compactionKey = suppliedCompactionKey ?? createCompactionKey();
   return createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     if (req.method === "GET" && url.pathname === "/health") {
@@ -1071,7 +1071,8 @@ export function createCompatibilityProxyServer(profile: ProviderProfile) {
 }
 
 export async function serveCompatibilityProxy(profile: ProviderProfile, port: number): Promise<void> {
-  const server = createCompatibilityProxyServer(profile);
+  const compactionKey = await loadCompactionKey();
+  const server = createCompatibilityProxyServer(profile, compactionKey);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
