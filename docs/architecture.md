@@ -20,8 +20,24 @@ The generated provider uses:
 - `auth.command` is used without `env_key`, `experimental_bearer_token`, or `requires_openai_auth` (these auth mechanisms must not be combined)
 - `supports_websockets = false`
 - `supports_standalone_web_search = false`
+- `capabilities.remote_compaction = "unsupported"` so Codex uses its built-in local summarization flow instead of sending a provider-specific remote compaction request.
 
 Codex's current schema defines `auth.command`, `args`, `timeout_ms`, `refresh_interval_ms`, and `cwd`. The helper is invoked directly by Codex; the API key is not stored in TOML.
+
+## Auto-compaction for third-party providers
+
+The generated custom provider explicitly sets:
+
+```toml
+[model_providers.<provider-id>.capabilities]
+remote_compaction = "unsupported"
+```
+
+Despite the enum name, this does **not** disable automatic or manual compaction. It tells Codex that the upstream provider does not implement Codex's remote compaction protocol. Codex therefore uses its built-in summarization path: it sends a normal model request containing the compaction prompt, then installs the resulting summary into the conversation history. In Chat Completions mode, that ordinary Responses request continues through the local compatibility bridge; in direct Responses mode, it goes to the configured provider.
+
+This avoids sending a `compaction_trigger` item to third-party endpoints that accept ordinary Responses requests but do not implement Codex remote compaction V2. It also avoids relying on the legacy `/responses/compact` endpoint. The model still needs to accept normal generation requests, and compaction uses the configured model/provider's ordinary token limits and billing.
+
+Do not set the global `remote_compaction_v2` feature flag to false as a workaround: that selects the legacy remote-compaction path rather than Codex's supported local fallback.
 
 ## Reasoning and token budgets
 
