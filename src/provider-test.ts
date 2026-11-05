@@ -11,17 +11,19 @@ export function normalizeBaseUrl(value: string): string {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("Base URL must not contain credentials, query parameters, or a fragment.");
   }
+
   const hostname = parsed.hostname.replace("[", "").replace("]", "");
   const localHosts = ["localhost", "127.0.0.1", "::1"];
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && localHosts.includes(hostname))) {
     throw new Error("Base URL must use HTTPS. HTTP is allowed only for localhost.");
   }
-  // Codex appends /responses to base_url itself; accept pasted endpoint URLs but store only the API root.
+
+  // Codex appends /responses to base_url. Normalize pasted full endpoint URLs to the API root.
   if (trimmed.toLowerCase().endsWith("/responses")) {
     trimmed = trimmed.slice(0, -"/responses".length);
   }
-  // Accept either an API root or a pasted full Responses URL, but persist only the API root.
   return trimmed;
+}
 
 export function getResponsesEndpoint(baseUrl: string): string {
   const normalized = normalizeBaseUrl(baseUrl);
