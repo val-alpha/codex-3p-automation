@@ -25,6 +25,28 @@ async function atomicWrite(filePath: string, data: string): Promise<void> {
   await rename(temporaryPath, filePath);
 }
 
+export function getCodexProviderBaseUrl(profile: ProviderProfile): string {
+  if ((profile.upstreamApi || "responses") === "chat-completions") {
+    const port = profile.proxyPort ?? 8765;
+    return "http://127.0.0.1:" + String(port) + "/v1";
+  }
+  return profile.baseUrl;
+}
+
+function asConfigRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+export function getCodexProviderBaseUrl(profile: ProviderProfile): string {
+  if ((profile.upstreamApi || "responses") === "chat-completions") {
+    const port = profile.proxyPort ?? 8765;
+    return "http://127.0.0.1:" + String(port) + "/v1";
+  }
+  return profile.baseUrl;
+}
+
 function parseConfig(text: string): Record<string, unknown> {
   if (!text.trim()) return {};
   const parsed = TOML.parse(text);
@@ -56,14 +78,14 @@ export function buildProviderConfig(
   if (providers[profile.id] !== undefined && previousManagedProviderId !== profile.id) {
     // Do not overwrite a provider that was not created by this tool.
     const existing = providers[profile.id] as Record<string, unknown> | null;
-    if (!existing || existing.name !== profile.name || existing.base_url !== profile.baseUrl) {
+    if (!existing || existing.name !== profile.name || existing.base_url !== getCodexProviderBaseUrl(profile)) {
       throw new Error(`Provider ID "${profile.id}" already exists with different settings. Choose another --provider-id.`);
     }
   }
 
   const provider = {
     name: profile.name,
-    base_url: profile.baseUrl,
+    base_url: getCodexProviderBaseUrl(profile),
     wire_api: "responses",
     supports_websockets: false,
     supports_standalone_web_search: false,
@@ -198,7 +220,11 @@ export async function codexConfigUsesProfile(profile: ProviderProfile): Promise<
   try {
     const text = await readFile(getCodexConfigPath(), "utf8");
     const config = parseConfig(text);
-    return config.model_provider === profile.id && config.model === profile.model;
+    const providers = asConfigRecord(config.model_providers);
+    const provider = providers ? asConfigRecord(providers[profile.id]) : null;
+    return config.model_provider === profile.id &&
+      config.model === profile.model &&
+      provider?.base_url === getCodexProviderBaseUrl(profile);
   } catch {
     return false;
   }
