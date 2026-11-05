@@ -15,6 +15,23 @@ Set `CODEX_UPSTREAM_API=responses` or `CODEX_UPSTREAM_API=chat-completions` in t
 
 An API described as "OpenAI-compatible" is not automatically compatible with both protocols. Confirm which endpoint and request/response shape the provider implements.
 
+## Auto-compaction for third-party providers
+
+The generated Codex provider sets this capability for both direct Responses and Chat Completions bridge profiles:
+
+```toml
+[model_providers.<provider-id>.capabilities]
+remote_compaction = "unsupported"
+```
+
+The value name is easy to misread: **automatic compaction remains enabled**. It means the upstream provider is not expected to implement Codex's remote compaction protocol. Codex uses its built-in summarization flow instead and asks the selected model to summarize context through an ordinary generation request. The compatibility bridge translates that normal request as usual when the upstream is Chat Completions.
+
+This is important for gateways that implement ordinary Responses requests but reject Codex's `compaction_trigger` control item with HTTP 400. It also avoids depending on the legacy `/responses/compact` route. Compaction still consumes the configured model's normal input/output tokens and may incur the provider's normal charges.
+
+Do not disable Codex's global `remote_compaction_v2` feature flag to work around this issue; that can select the legacy remote endpoint instead of the local fallback.
+
+After changing provider configuration, rerun setup/apply and restart Codex Desktop. Start a fresh conversation when testing: a thread already interrupted during compaction may remain in a failed state.
+
 ## Chat Completions bridge capability matrix
 
 | Codex Responses feature | Bridge behavior |
@@ -114,6 +131,9 @@ The function-calling check uses `tool_choice: "auto"` with a harmless test funct
 
 ## References
 
+- [Codex provider compaction capability](https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/capabilities.rs)
+- [Codex compaction task dispatch](https://github.com/openai/codex/blob/main/codex-rs/core/src/tasks/compact.rs)
+- [OpenAI API compaction guide](https://developers.openai.com/api/docs/guides/compaction)
 - [OpenRouter Chat Completions API reference](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request)
 - [OpenRouter reasoning tokens guide](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)
 - [OpenAI Responses API guide](https://platform.openai.com/docs/api-reference/responses)
