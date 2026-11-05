@@ -50,6 +50,104 @@ function isReasoningEffort(value: string): value is ReasoningEffort {
   return ALLOWED_EFFORTS.includes(value as ReasoningEffort);
 }
 
+function isChatMode(profile: ProviderProfile): boolean {
+  return (profile.upstreamApi || "responses") === "chat-completions";
+}
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function readProxyHealth(port: number): Promise<Record<string, unknown> | null> {
+  try {
+    const response = await fetch("http://127.0.0.1:" + String(port) + "/health", {
+      signal: AbortSignal.timeout(900),
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) return null;
+    const payload: unknown = await response.json();
+    return payload && typeof payload === "object" && !Array.isArray(payload)
+      ? payload as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function stopCompatibilityProxy(profile: ProviderProfile): Promise<void> {
+  if (!isChatMode(profile)) return;
+  const port = profile.proxyPort ?? 8765;
+  const health = await readProxyHealth(port);
+  if (!health) {
+    await rm(getProxyPidPath(), { force: true }).catch(() => undefined);
+    return;
+  }
+  if (health.providerId !== profile.id) {
+    throw new Error("The configured proxy port is serving a different provider. Refusing to terminate an unrelated local process.");
+  }
+
+  let pid = 0;
+  try {
+    pid = Number((await readFile(getProxyPidPath(), "utf8")).trim());
+  } catch {
+    return;
+  }
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+    await rm(getProxyPidPath(), { force: true }).catch(() => undefined);
+    return;
+  }
+
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // The process may already have exited.
+  }
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (!(await readProxyHealth(port))) break;
+    await sleep(150);
+  }
+  await rm(getProxyPidPath(), { force: true }).catch(() => undefined);
+}
+
+async function ensureCompatibilityProxy(profile: ProviderProfile): Promise<void> {
+  if (!isChatMode(profile)) return;
+  const port = profile.proxyPort ?? 8765;
+  let health = await readProxyHealth(port);
+  if (health) {
+    if (health.providerId === profile.id && health.model === profile.model) return;
+    if (health.providerId !== profile.id) {
+      throw new Error("Port " + String(port) + " is already used by another local service. Change CODEX_PROXY_PORT in .env.");
+    }
+    await stopCompatibilityProxy(profile);
+  }
+
+  const scriptPath = process.argv[1];
+  if (!scriptPath || !scriptPath.toLowerCase().endsWith(".js")) {
+    throw new Error("The compatibility bridge must be launched from the compiled CLI. Run npm run build, then npm start.");
+  }
+
+  const child = spawn(process.execPath, [scriptPath, "proxy-serve"], {
+    cwd: process.cwd(),
+    detached: true,
+    windowsHide: true,
+    stdio: "ignore",
+    env: { ...process.env }
+  });
+  child.unref();
+
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await sleep(200);
+    health = await readProxyHealth(port);
+    if (health?.providerId === profile.id && health.model === profile.model) return;
+    if (health && health.providerId !== profile.id) {
+      throw new Error("Port " + String(port) + " became occupied by another local service.");
+    }
+  }
+
+  throw new Error("Could not start the local Responses compatibility bridge on 127.0.0.1:" +
+    String(port) + ". Check whether the port is in use and run npm start -- status.");
+}
+
 async function promptLine(question: string, fallback?: string): Promise<string> {
   const rl = createInterface({ input: stdin, output: stdout });
   try {
