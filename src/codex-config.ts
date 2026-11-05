@@ -55,6 +55,19 @@ export function buildProviderConfig(
   previousManagedProviderId?: string
 ): string {
   const config = parseConfig(currentText);
+
+  // These are top-level Codex settings. Older/manual configs may accidentally
+  // place them below [windows], where Codex reads them as windows.model and
+  // windows.model_provider and ignores them. Preserve the rest of [windows].
+  const windowsConfig = asConfigRecord(config.windows);
+  if (windowsConfig) {
+    delete windowsConfig.model;
+    delete windowsConfig.model_provider;
+    if (Object.keys(windowsConfig).length === 0) {
+      delete config.windows;
+    }
+  }
+
   const existingProviders = config.model_providers;
   if (
     existingProviders !== undefined &&
