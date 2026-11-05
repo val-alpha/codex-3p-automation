@@ -422,14 +422,15 @@ async function streamChatAsResponses(
   const decoder = new TextDecoder();
   let buffer = "";
   let outputIndex = 0;
-  let messageState: { index: number; id: string; text: string; item: JsonRecord } | null = null;
+  interface StreamMessageState { index: number; id: string; text: string; item: JsonRecord }
+  let messageState: StreamMessageState | null = null;
   const toolStates = new Map<number, ToolState>();
   let finishReason: unknown = null;
   let usage: JsonRecord | undefined;
   let upstreamModel = model;
   let upstreamError: string | null = null;
 
-  const ensureMessage = (): NonNullable<typeof messageState> => {
+  const ensureMessage = (): StreamMessageState => {
     if (messageState) return messageState;
     const id = randomId("msg_");
     const index = outputIndex++;
@@ -450,6 +451,8 @@ async function streamChatAsResponses(
     });
     return messageState;
   };
+
+  const getMessageState = (): StreamMessageState | null => messageState;
 
   const processBlock = (block: string): void => {
     const dataLines = block.split(/\r?\n/)
@@ -549,23 +552,24 @@ async function streamChatAsResponses(
   }
 
   const outputItems: JsonRecord[] = [];
-  if (messageState) {
-    const content = [{ type: "output_text", text: messageState.text, annotations: [] }];
-    const item = { ...messageState.item, status: "completed", content };
-    outputItems.push({ output_index: messageState.index, item });
+  const finalMessageState = getMessageState();
+  if (finalMessageState) {
+    const content = [{ type: "output_text", text: finalMessageState.text, annotations: [] }];
+    const item = { ...finalMessageState.item, status: "completed", content };
+    outputItems.push({ output_index: finalMessageState.index, item });
     writeEvent(res, "response.output_text.done", {
-      item_id: messageState.id,
-      output_index: messageState.index,
+      item_id: finalMessageState.id,
+      output_index: finalMessageState.index,
       content_index: 0,
-      text: messageState.text
+      text: finalMessageState.text
     });
     writeEvent(res, "response.content_part.done", {
-      item_id: messageState.id,
-      output_index: messageState.index,
+      item_id: finalMessageState.id,
+      output_index: finalMessageState.index,
       content_index: 0,
       part: content[0]
     });
-    writeEvent(res, "response.output_item.done", { output_index: messageState.index, item });
+    writeEvent(res, "response.output_item.done", { output_index: finalMessageState.index, item });
   }
 
   const assistantToolCalls: JsonRecord[] = [];
@@ -607,8 +611,8 @@ async function streamChatAsResponses(
 
   const orderedItems = outputItems.sort((a, b) => Number(a.output_index) - Number(b.output_index))
     .map((entry) => entry.item as JsonRecord);
-  const messageText = messageState?.text || "";
-  if (messageState || assistantToolCalls.length > 0) {
+  const messageText = finalMessageState?.text || "";
+  if (finalMessageState || assistantToolCalls.length > 0) {
     const assistantMessage: ChatMessage = {
       role: "assistant",
       content: messageText || null,
