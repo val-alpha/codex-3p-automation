@@ -47,6 +47,41 @@ describe("Responses to Chat Completions request translation", () => {
     ]);
   });
 
+  it("flattens namespace-wrapped function tools for Chat Completions", () => {
+    const request = responsesRequestToChatRequest({
+      model: profile.model,
+      input: "Check the workspace",
+      tools: [{
+        type: "namespace",
+        name: "mcp__workspace",
+        description: "Workspace tools",
+        tools: [{
+          type: "function",
+          name: "bash",
+          description: "Run a command",
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"]
+          }
+        }]
+      }]
+    });
+
+    expect(request.tools).toEqual([{
+      type: "function",
+      function: {
+        name: "mcp__workspace__bash",
+        description: "Workspace tools\n\nRun a command",
+        parameters: {
+          type: "object",
+          properties: { command: { type: "string" } },
+          required: ["command"]
+        }
+      }
+    }]);
+  });
+
   it("maps function_call and function_call_output items into Chat tool messages", () => {
     const messages = responsesInputToChatMessages([
       {
@@ -148,12 +183,22 @@ describe("Responses to Chat Completions request translation", () => {
     });
   });
 
-  it("rejects unsupported built-in Responses tools instead of silently dropping them", () => {
-    expect(() => responsesRequestToChatRequest({
+  it("omits hosted Responses-only tools that cannot run through Chat Completions", () => {
+    const request = responsesRequestToChatRequest({
       model: "stealth/crouton-alpha",
       input: "Search the web",
-      tools: [{ type: "web_search_preview" }]
-    })).toThrow(/function tools only/);
+      tools: [{ type: "web_search_preview" }, { type: "tool_search" }]
+    });
+    expect(request.tools).toBeUndefined();
+    expect(request.messages).toEqual([{ role: "user", content: "Search the web" }]);
+  });
+
+  it("still rejects unknown Responses tool types", () => {
+    expect(() => responsesRequestToChatRequest({
+      model: "stealth/crouton-alpha",
+      input: "Unknown tool",
+      tools: [{ type: "some_future_tool" }]
+    })).toThrow(/cannot translate Responses tool type/);
   });
 });
 
@@ -183,6 +228,53 @@ describe("Chat Completions to Responses response translation", () => {
       }],
       usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 }
     });
+  });
+
+  it("restores namespace metadata when converting a Chat function call back to Responses", () => {
+    const response = chatCompletionToResponses({
+      model: profile.model,
+      choices: [{
+        finish_reason: "tool_calls",
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: "call_bash",
+            type: "function",
+            function: { name: "mcp__workspace__bash", arguments: "{\"command\":\"pwd\"}" }
+          }]
+        }
+      }]
+    }, profile.model, "resp_namespace", new Map([
+      ["mcp__workspace__bash", { namespace: "mcp__workspace", name: "bash" }]
+    ]));
+
+    expect(response.output).toEqual([expect.objectContaining({
+      type: "function_call",
+      call_id: "call_bash",
+      namespace: "mcp__workspace",
+      name: "bash"
+    })]);
+  });
+
+  it("replays namespaced function calls into Chat history using their encoded names", () => {
+    const messages = responsesInputToChatMessages([{
+      type: "function_call",
+      call_id: "call_bash",
+      namespace: "mcp__workspace",
+      name: "bash",
+      arguments: "{}"
+    }]);
+
+    expect(messages).toEqual([{
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_bash",
+        type: "function",
+        function: { name: "mcp__workspace__bash", arguments: "{}" }
+      }]
+    }]);
   });
 
   it("maps Chat tool_calls into Responses function_call items", () => {
@@ -314,6 +406,64 @@ describe("local HTTP compatibility proxy", () => {
       expect(body).toContain("Hello ");
       expect(body).toContain("world");
       expect(body).toContain("event: response.completed");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("restores namespaced tool calls in the Responses SSE stream", async () => {
+    const chunks = [
+      'data: {"id":"chatcmpl_ns","model":"stealth/crouton-alpha","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_bash","type":"function","function":{"name":"mcp__workspace__bash","arguments":"{\\"command\\":\\"pwd\\"}"}}]},"finish_reason":null}]}',
+      'data: {"id":"chatcmpl_ns","model":"stealth/crouton-alpha","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+      "data: [DONE]"
+    ].join("\n\n") + "\n\n";
+    const upstreamFetch = vi.fn().mockResolvedValue(new Response(chunks, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    }));
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://openrouter.ai/")) return upstreamFetch(input, init);
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const server = createCompatibilityProxyServer(profile);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind.");
+    try {
+      const result = await originalFetch("http://127.0.0.1:" + address.port + "/v1/responses", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-key",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model: profile.model,
+          input: "Check the current workspace directory",
+          stream: true,
+          tools: [{
+            type: "namespace",
+            name: "mcp__workspace",
+            description: "Workspace tools",
+            tools: [{
+              type: "function",
+              name: "bash",
+              description: "Run a workspace command",
+              parameters: { type: "object", properties: { command: { type: "string" } } }
+            }]
+          }]
+        })
+      });
+      const body = await result.text();
+      expect(result.status).toBe(200);
+      expect(body).toContain('"namespace":"mcp__workspace"');
+      expect(body).toContain('"name":"bash"');
+      const init = upstreamFetch.mock.calls[0]?.[1] as RequestInit;
+      const request = JSON.parse(String(init.body)) as Record<string, unknown>;
+      expect(request.tools).toEqual([expect.objectContaining({
+        type: "function",
+        function: expect.objectContaining({ name: "mcp__workspace__bash" })
+      })]);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
