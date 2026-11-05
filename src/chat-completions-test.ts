@@ -188,21 +188,31 @@ export async function testChatCompletionsStreaming(
   let buffer = "";
 
   try {
-    const response = await fetch(endpoint, {
+    const streamBody = buildBaseRequest(
+      profile,
+      [{ role: "user", content: "Reply with exactly the text OK." }],
+      true
+    );
+    const sendStream = (requestBody: Record<string, unknown>) => fetch(endpoint, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + apiKey,
         "Content-Type": "application/json",
         Accept: "text/event-stream"
       },
-      body: JSON.stringify(buildBaseRequest(
-        profile,
-        [{ role: "user", content: "Reply with exactly the text OK." }],
-        true
-      )),
+      body: JSON.stringify(requestBody),
       signal: controller.signal
     });
 
+    let response = await sendStream(streamBody);
+    if (!response.ok) {
+      const raw = await response.text();
+      if (hasReasoningParameters(streamBody) && isUnsupportedReasoningParameterError(raw)) {
+        response = await sendStream(withoutReasoningParameters(streamBody));
+      } else {
+        throw new Error("HTTP " + response.status + ": " + getErrorMessage(null, raw, apiKey));
+      }
+    }
     if (!response.ok) {
       const raw = await response.text();
       throw new Error("HTTP " + response.status + ": " + getErrorMessage(null, raw, apiKey));
