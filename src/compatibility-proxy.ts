@@ -1,8 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { ProviderProfile } from "./types.js";
 import { getChatCompletionsEndpoint } from "./chat-completions-test.js";
+import { getAppHome, getProxyPidPath } from "./paths.js";
 
 type JsonRecord = Record<string, unknown>;
 type ChatMessage = JsonRecord;
@@ -790,12 +792,20 @@ export async function serveCompatibilityProxy(profile: ProviderProfile, port: nu
   });
 
   const address = server.address() as AddressInfo | null;
+  const pidPath = getProxyPidPath();
+  await mkdir(getAppHome(), { recursive: true });
+  await writeFile(pidPath, String(process.pid) + "\n", { encoding: "utf8", mode: 0o600 });
   process.stdout.write("Responses compatibility bridge listening on http://127.0.0.1:" +
     String(address?.port ?? port) + "/v1\n");
 
   await new Promise<void>((resolve) => {
+    let closing = false;
     const shutdown = () => {
-      server.close(() => resolve());
+      if (closing) return;
+      closing = true;
+      server.close(() => {
+        void rm(pidPath, { force: true }).finally(resolve);
+      });
     };
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
