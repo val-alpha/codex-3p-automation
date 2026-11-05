@@ -413,6 +413,7 @@ async function status(): Promise<void> {
   stdout.write("Endpoint    : " + state.profile.baseUrl + "\n");
   stdout.write("Model       : " + state.profile.model + "\n");
   stdout.write("Upstream API: " + (state.profile.upstreamApi || "responses") + "\n");
+  stdout.write("Compaction  : " + (isChatMode(state.profile) ? "remote proxy-managed V2 (AES-256-GCM state)" : "Codex local summarization fallback") + "\n");
   if (isChatMode(state.profile)) {
     const port = state.profile.proxyPort ?? 8765;
     const health = await readProxyHealth(port);
@@ -532,7 +533,7 @@ async function reapplyConfig(): Promise<void> {
 
   stdout.write("Saved Codex provider configuration reapplied.\n");
   stdout.write("Config      : " + configPath + "\n");
-  stdout.write("Compaction  : local summarization fallback (remote compaction unsupported)\n");
+  stdout.write("Compaction  : " + (isChatMode(profile) ? "remote proxy-managed V2" : "Codex local summarization fallback") + "\n");
   stdout.write("Context win.: " + (profile.modelContextWindow ?? "Codex/model default (auto)") + "\n");
   stdout.write("Auto-compact: " + (profile.modelAutoCompactTokenLimit ?? "Codex/model default (auto)") + "\n");
   stdout.write("Next step   : Close and reopen Codex Desktop, then start a new conversation.\n");
