@@ -33,7 +33,7 @@ npm start
 
 On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
-The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming assistant text, SSE assistant text plus a terminal event (`response.completed`, or a compatible `[DONE]` terminator), and a forced function call. HTTP 200 with an empty response is not accepted. The SSE probe understands both the event name in the SSE frame and the `type` field in its JSON payload, including a final frame without a trailing blank line.
+The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming assistant text, SSE assistant text plus a terminal event (`response.completed`, or a compatible `[DONE]` terminator), and a forced function call. HTTP 200 with an empty response is not accepted. Compatibility probes request minimal reasoning with a 256-token output cap so a reasoning model is less likely to spend the whole probe budget thinking. If a provider still returns an incomplete response, diagnostics include the incomplete reason and available reasoning-token usage. The SSE probe understands both the event name in the SSE frame and the `type` field in its JSON payload, including a final frame without a trailing blank line.
 
 ## Commands
 
