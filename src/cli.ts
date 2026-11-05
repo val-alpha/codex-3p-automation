@@ -7,7 +7,16 @@ import { applyCodexConfig, codexConfigUsesProfile, getPersistedState, restoreCod
 import { launchCodexDesktop } from "./desktop.js";
 import { getCodexConfigPath, getProxyPidPath } from "./paths.js";
 import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection, testResponsesStreaming } from "./provider-test.js";
-import { loadProjectEnvironment, resolveModelOption, resolveProxyPort, resolveUpstreamApi } from "./environment.js";
+import {
+  loadProjectEnvironment,
+  resolveModelOption,
+  resolveProxyPort,
+  resolveUpstreamApi,
+  resolveTokenCountOption,
+  validateCompactionSettings,
+  MODEL_CONTEXT_WINDOW_ENV_VAR,
+  MODEL_AUTO_COMPACT_TOKEN_LIMIT_ENV_VAR
+} from "./environment.js";
 import { testChatCompletionsConnection, testChatCompletionsFunctionCalling, testChatCompletionsStreaming, getChatCompletionsEndpoint } from "./chat-completions-test.js";
 import { serveCompatibilityProxy } from "./compatibility-proxy.js";
 import type { CliOptions, ProviderProfile, ReasoningEffort } from "./types.js";
@@ -223,11 +232,15 @@ function printHelp(): void {
     "  --model <id>             Upstream model ID (overrides CODEX_MODEL in .env)",
     "  --upstream-api <mode>    responses|chat-completions (overrides CODEX_UPSTREAM_API)",
     "  --reasoning <effort>     minimal|low|medium|high|xhigh (default: high)",
+    "  --context-window <n|auto> Model context window (for example 256k, 1m, or auto)",
+    "  --auto-compact-token-limit <n|auto> Auto-compact threshold (for example 200k or auto)",
     "",
     "Environment:",
     "  CODEX_MODEL              Upstream model ID",
     "  CODEX_UPSTREAM_API       responses or chat-completions",
     "  CODEX_PROXY_PORT         Loopback bridge port (default: 8765)",
+    "  CODEX_MODEL_CONTEXT_WINDOW Model context window in tokens, or auto",
+    "  CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT Auto-compact threshold in tokens, or auto",
     "",
     "Examples:",
     "  npm start -- setup",
@@ -269,6 +282,13 @@ async function setup(options: CliOptions): Promise<void> {
     apiModeDefault
   ));
   const proxyPort = resolveProxyPort(process.env.CODEX_PROXY_PORT);
+  const modelContextWindow = resolveTokenCountOption(
+    options, "context-window", process.env, MODEL_CONTEXT_WINDOW_ENV_VAR
+  );
+  const modelAutoCompactTokenLimit = resolveTokenCountOption(
+    options, "auto-compact-token-limit", process.env, MODEL_AUTO_COMPACT_TOKEN_LIMIT_ENV_VAR
+  );
+  validateCompactionSettings(modelContextWindow, modelAutoCompactTokenLimit);
 
   const effortInput = optionString(options, "reasoning", "high").toLowerCase();
   if (!isReasoningEffort(effortInput)) {
@@ -284,6 +304,8 @@ async function setup(options: CliOptions): Promise<void> {
     reasoningEffort: effortInput,
     upstreamApi,
     proxyPort,
+    modelContextWindow,
+    modelAutoCompactTokenLimit,
     createdAt: new Date().toISOString()
   };
 
