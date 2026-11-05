@@ -15,6 +15,12 @@ Set `CODEX_UPSTREAM_API=responses` or `CODEX_UPSTREAM_API=chat-completions` in t
 
 An API described as "OpenAI-compatible" is not automatically compatible with both protocols. Confirm which endpoint and request/response shape the provider implements.
 
+## Windows config warning: `windows.model` or `windows.model_provider`
+
+Codex expects `model`, `model_provider`, and `model_reasoning_effort` at the top level of the user config. They must not be nested below `[windows]`. The `[windows]` table is reserved for Windows-specific settings such as the native sandbox implementation.
+
+When you run `npm start -- reapply`, the config manager removes stale `model` and `model_provider` keys from `[windows]`, preserves other Windows settings, and writes the selected model/provider at the root. This removes the warnings without deleting valid `windows.sandbox` configuration.
+
 ## Auto-compaction for third-party providers
 
 The generated Codex provider sets this capability for both direct Responses and Chat Completions bridge profiles:
