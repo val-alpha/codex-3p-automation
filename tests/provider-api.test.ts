@@ -103,8 +103,9 @@ describe("Responses API compatibility probes", () => {
     expect(result.outputText).toBe("OK");
   });
 
-  it("requires the configured function_call item from the provider", async () => {
+  it("uses a portable required-tool probe without strict mode and validates arguments", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      status: "completed",
       output: [{
         type: "function_call",
         name: "codex_3p_automation_probe",
@@ -119,7 +120,32 @@ describe("Responses API compatibility probes", () => {
     const result = await testFunctionCalling(profile, "test-token");
 
     expect(result.ok).toBe(true);
-    expect(result.message).toMatch(/function_call/);
+    expect(result.message).toMatch(/valid Responses API function_call/);
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = JSON.parse(String(request.body)) as Record<string, unknown>;
+    expect(body.tool_choice).toBe("required");
+    expect(body.tools).toEqual([expect.objectContaining({
+      type: "function",
+      name: "codex_3p_automation_probe"
+    })]);
+    expect(JSON.stringify(body.tools)).not.toContain('"strict"');
+  });
+
+  it("rejects a function_call whose arguments do not satisfy the probe", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      output: [{
+        type: "function_call",
+        name: "codex_3p_automation_probe",
+        arguments: "{\"ok\":false}"
+      }]
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })));
+
+    const result = await testFunctionCalling(profile, "test-token");
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("ok=true");
   });
 
   it("validates the Responses API SSE lifecycle", async () => {
@@ -230,6 +256,35 @@ describe("Responses API compatibility probes", () => {
 
     expect(result.ok).toBe(false);
     expect(result.message).toContain("reason: max_output_tokens");
+  });
+
+  it("preserves OpenRouter upstream error details while redacting credentials", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error: {
+        message: "Provider returned error",
+        code: 400,
+        metadata: {
+          provider_name: "Stealth",
+          raw: JSON.stringify({
+            error: {
+              message: "Unsupported strict function schema; token=sk-or-v1-secret-value",
+              type: "invalid_request_error",
+              param: "tools"
+            }
+          })
+        }
+      }
+    }), {
+      status: 400,
+      headers: { "content-type": "application/json" }
+    })));
+
+    const result = await testFunctionCalling(profile, "test-token");
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("provider=Stealth");
+    expect(result.message).toContain("Unsupported strict function schema");
+    expect(result.message).toContain("[API KEY REDACTED]");
+    expect(result.message).not.toContain("sk-or-v1-secret-value");
   });
 
   it("reports provider HTTP failures without exposing an Authorization bearer value", async () => {
