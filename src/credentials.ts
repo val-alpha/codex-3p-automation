@@ -159,3 +159,46 @@ export async function ensureAppDirectories(): Promise<void> {
     mkdir(path.join(getAppHome(), "helpers"), { recursive: true })
   ]);
 }
+
+export interface CredentialSnapshot {
+  encryptedCredential: Buffer | null;
+  tokenHelper: Buffer | null;
+}
+
+async function readOptionalFile(filePath: string): Promise<Buffer | null> {
+  try {
+    return await readFile(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export async function snapshotCredentialFiles(profileId: string): Promise<CredentialSnapshot> {
+  return {
+    encryptedCredential: await readOptionalFile(getCredentialPath(profileId)),
+    tokenHelper: await readOptionalFile(getTokenHelperPath(profileId))
+  };
+}
+
+export async function restoreCredentialFiles(
+  profileId: string,
+  snapshot: CredentialSnapshot
+): Promise<void> {
+  const credentialPath = getCredentialPath(profileId);
+  const helperPath = getTokenHelperPath(profileId);
+  await mkdir(path.dirname(credentialPath), { recursive: true });
+  await mkdir(path.dirname(helperPath), { recursive: true });
+
+  if (snapshot.encryptedCredential) {
+    await writeFile(credentialPath, snapshot.encryptedCredential, { mode: 0o600 });
+  } else {
+    await rm(credentialPath, { force: true });
+  }
+
+  if (snapshot.tokenHelper) {
+    await writeFile(helperPath, snapshot.tokenHelper, { mode: 0o600 });
+  } else {
+    await rm(helperPath, { force: true });
+  }
+}
