@@ -421,6 +421,10 @@ async function status(): Promise<void> {
       : "NOT RUNNING") + "\n");
   }
   stdout.write("Reasoning   : " + state.profile.reasoningEffort + "\n");
+  stdout.write("Context win.: " + (state.profile.modelContextWindow === undefined
+    ? "Codex/model default (auto)" : state.profile.modelContextWindow.toLocaleString("en-US")) + "\n");
+  stdout.write("Auto-compact: " + (state.profile.modelAutoCompactTokenLimit === undefined
+    ? "Codex/model default (auto)" : state.profile.modelAutoCompactTokenLimit.toLocaleString("en-US")) + "\n");
   stdout.write("Credential  : " + (hasCredential ? "present (encrypted)" : "MISSING") + "\n");
   stdout.write("Config      : " + (configMatches ? "matches active profile" : "does not match active profile") + "\n");
   stdout.write("Applied     : " + state.lastAppliedAt + "\n");
@@ -509,7 +513,9 @@ async function reapplyConfig(): Promise<void> {
 
   stdout.write("Saved Codex provider configuration reapplied.\n");
   stdout.write("Config      : " + configPath + "\n");
-  stdout.write("Compaction  : Codex local summarization fallback enabled\n");
+  stdout.write("Compaction  : local summarization fallback (remote compaction unsupported)\n");
+  stdout.write("Context win.: " + (state.profile.modelContextWindow ?? "Codex/model default (auto)") + "\n");
+  stdout.write("Auto-compact: " + (state.profile.modelAutoCompactTokenLimit ?? "Codex/model default (auto)") + "\n");
   stdout.write("Next step   : Close and reopen Codex Desktop, then start a new conversation.\n");
 }
 
