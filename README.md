@@ -24,7 +24,7 @@ The API key is never written to `config.toml`, source control, command-line argu
 ## Quick start
 
 ```powershell
-git clone -b feat/core-provider-manager https://github.com/naufalelghani/codex-3p-automation.git
+git clone -b feat/core-provider-manager https://github.com/val-alpha/codex-3p-automation.git
 cd codex-3p-automation
 npm install
 npm run build
