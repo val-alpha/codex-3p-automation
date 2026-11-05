@@ -1,4 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { getAppHome } from "./paths.js";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 export type CompactionMessage = Record<string, unknown>;
@@ -8,6 +11,30 @@ const MAX_ENVELOPE_BYTES = 8 * 1024 * 1024;
 
 export function createCompactionKey(): Buffer {
   return randomBytes(32);
+}
+
+export async function loadCompactionKey(): Promise<Buffer> {
+  const appHome = getAppHome();
+  const keyPath = path.join(appHome, "remote-compaction.key");
+  await mkdir(appHome, { recursive: true });
+  try {
+    const existing = await readFile(keyPath);
+    if (existing.length !== 32) throw new Error("Stored remote compaction key has an invalid length.");
+    return existing;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  const generated = createCompactionKey();
+  try {
+    await writeFile(keyPath, generated, { flag: "wx", mode: 0o600 });
+    return generated;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const raced = await readFile(keyPath);
+    if (raced.length !== 32) throw new Error("Stored remote compaction key has an invalid length.");
+    return raced;
+  }
 }
 
 export function isCompactionTrigger(value: unknown): boolean {
