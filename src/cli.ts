@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, restoreCredentialFiles, snapshotCredentialFiles, storeApiKey, writeTokenHelper } from "./credentials.js";
-import { applyCodexConfig, getPersistedState, restoreCodexConfig } from "./codex-config.js";
+import { applyCodexConfig, codexConfigUsesProfile, getPersistedState, restoreCodexConfig } from "./codex-config.js";
 import { launchCodexDesktop } from "./desktop.js";
 import { getCodexConfigPath } from "./paths.js";
 import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection, testResponsesStreaming } from "./provider-test.js";
