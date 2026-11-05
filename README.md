@@ -56,6 +56,7 @@ npm start -- setup
 npm start -- status
 npm start -- test
 npm start -- test --tools
+npm start -- reapply
 npm start -- launch
 npm start -- proxy-stop
 npm start -- restore
