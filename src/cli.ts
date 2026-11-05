@@ -166,6 +166,11 @@ async function setup(options: CliOptions): Promise<void> {
     throw new Error("Responses API streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
   }
   stdout.write("Responses SSE: OK (" + streamingResult.message + ")\n");
+  const toolProbe = await testFunctionCalling(profile, apiKey);
+  if (!toolProbe.ok) {
+    throw new Error("Function-calling compatibility test failed: " + toolProbe.message + ". No Codex config was changed.");
+  }
+  stdout.write("Function calling: OK (" + toolProbe.message + ")\n");
 
   await ensureAppDirectories();
   const previousState = await getPersistedState();
