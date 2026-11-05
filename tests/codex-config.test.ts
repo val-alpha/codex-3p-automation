@@ -32,6 +32,26 @@ describe("Codex custom provider config", () => {
     expect(result).not.toContain("sk-or-");
   });
 
+  it("writes explicit context and auto-compact limits as root-level Codex settings", () => {
+    const configured: ProviderProfile = {
+      ...profile,
+      modelContextWindow: 256_000,
+      modelAutoCompactTokenLimit: 210_000
+    };
+    const output = buildProviderConfig("", configured, "C:\\helper.ps1");
+    const parsed = TOML.parse(output) as Record<string, any>;
+    expect(parsed.model_context_window).toBe(256_000);
+    expect(parsed.model_auto_compact_token_limit).toBe(210_000);
+    expect(parsed.model_providers[configured.id].model_context_window).toBeUndefined();
+  });
+
+  it("omits token limits when set to auto rather than inventing a context size", () => {
+    const original = "model_context_window = 512000\\nmodel_auto_compact_token_limit = 400000\\n";
+    const parsed = TOML.parse(buildProviderConfig(original, profile, "C:\\helper.ps1")) as Record<string, any>;
+    expect(parsed.model_context_window).toBeUndefined();
+    expect(parsed.model_auto_compact_token_limit).toBeUndefined();
+  });
+
   it("routes Chat Completions profiles through the loopback Responses bridge", () => {
     const chatProfile: ProviderProfile = {
       ...profile,
