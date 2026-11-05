@@ -358,7 +358,9 @@ function responseMessageFromChat(messageValue: unknown): {
     outputText,
     assistantMessage: {
       role: "assistant",
-      content: typeof message.content === "string" ? message.content : text,
+      content: message.content === null && calls.length > 0
+        ? null
+        : (typeof message.content === "string" ? message.content : text),
       ...(calls.length > 0 ? { tool_calls: calls } : {})
     }
   };
