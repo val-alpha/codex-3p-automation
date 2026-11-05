@@ -171,3 +171,113 @@ export async function testFunctionCalling(
     };
   }
 }
+
+export async function testResponsesStreaming(
+  profile: ProviderProfile,
+  apiKey: string
+): Promise<{ ok: boolean; message: string; eventTypes: string[] }> {
+  const endpoint = getResponsesEndpoint(profile.baseUrl);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45_000);
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream"
+      },
+      body: JSON.stringify({
+        model: profile.model,
+        input: "Reply with exactly the text OK.",
+        max_output_tokens: 32,
+        store: false,
+        stream: true
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      const raw = await response.text();
+      throw new Error("HTTP " + response.status + ": " + safeErrorText(raw || response.statusText));
+    }
+    if (!response.body) {
+      throw new Error("The provider returned no streaming response body.");
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.toLowerCase().includes("text/event-stream")) {
+      throw new Error("Expected text/event-stream but received " + (contentType || "an unknown content type") + ".");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const eventTypes = new Set<string>();
+    let sawOutputDelta = false;
+    let completed = false;
+
+    try {
+      while (!completed && eventTypes.size < 80) {
+        const result = await reader.read();
+        if (result.done) break;
+        buffer += decoder.decode(result.value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === "[DONE]") {
+            if (data === "[DONE]") completed = true;
+            continue;
+          }
+
+          try {
+            const parsed: unknown = JSON.parse(data);
+            if (!parsed || typeof parsed !== "object") continue;
+            const type = (parsed as Record<string, unknown>).type;
+            if (typeof type === "string") {
+              eventTypes.add(type);
+              if (type === "response.output_text.delta") sawOutputDelta = true;
+              if (type === "response.completed" || type === "response.failed") completed = true;
+            }
+          } catch {
+            // Ignore non-JSON keepalive or provider-specific SSE data frames.
+          }
+        }
+
+        if (sawOutputDelta) completed = true;
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+
+    const recognized = [...eventTypes].some((type) =>
+      ["response.created", "response.in_progress", "response.output_text.delta", "response.completed"].includes(type)
+    );
+    if (!recognized) {
+      throw new Error("The endpoint did not emit recognizable OpenAI Responses API SSE events.");
+    }
+    if (eventTypes.has("response.failed")) {
+      throw new Error("The provider emitted response.failed during the streaming probe.");
+    }
+
+    return {
+      ok: true,
+      message: sawOutputDelta
+        ? "Responses API SSE stream delivered text delta events."
+        : "Responses API SSE lifecycle events were received.",
+      eventTypes: [...eventTypes]
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : "Unknown streaming error.",
+      eventTypes: []
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
