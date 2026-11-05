@@ -31,7 +31,7 @@ npm run build
 npm start -- setup
 ```
 
-The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. The wizard tests `POST /responses` before applying the config and offers to launch Codex Desktop.
+The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard probes non-streaming Responses inference and an SSE stream through `POST /responses`; it offers to launch Codex Desktop only after both pass.
 
 ## Commands
 
