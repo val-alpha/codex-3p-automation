@@ -10,6 +10,10 @@ describe("provider URL validation", () => {
     expect(getResponsesEndpoint("https://openrouter.ai/api/v1")).toBe("https://openrouter.ai/api/v1/responses");
   });
 
+  it("strips a pasted Responses endpoint suffix for Codex base_url", () => {
+    expect(normalizeBaseUrl("https://openrouter.ai/api/v1/responses")).toBe("https://openrouter.ai/api/v1");
+  });
+
   it("does not append /responses twice", () => {
     expect(getResponsesEndpoint("https://example.com/v1/responses")).toBe("https://example.com/v1/responses");
   });
