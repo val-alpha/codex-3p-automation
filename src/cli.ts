@@ -165,7 +165,7 @@ async function setup(options: CliOptions): Promise<void> {
   if (!streamingResult.ok) {
     throw new Error("Responses API streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
   }
-  stdout.write("Responses SSE: OK (" + streamingResult.message + ")\\n");
+  stdout.write("Responses SSE: OK (" + streamingResult.message + ")\n");
 
   await ensureAppDirectories();
   const previousState = await getPersistedState();
@@ -230,20 +230,20 @@ async function test(options: CliOptions): Promise<void> {
   const streamingResult = await testResponsesStreaming(state.profile, apiKey);
   let failed = false;
 
-  stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\\n");
-  stdout.write("Endpoint: " + result.endpoint + "\\n");
-  stdout.write("Model: " + result.model + "\\n");
-  stdout.write("Result: " + result.message + "\\n");
-  if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\\r?\\n/g, " ").slice(0, 160) + "\\n");
+  stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\n");
+  stdout.write("Endpoint: " + result.endpoint + "\n");
+  stdout.write("Model: " + result.model + "\n");
+  stdout.write("Result: " + result.message + "\n");
+  if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\r?\n/g, " ").slice(0, 160) + "\n");
 
-  stdout.write("Responses SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\\n");
-  stdout.write(streamingResult.message + "\\n");
+  stdout.write("Responses SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\n");
+  stdout.write(streamingResult.message + "\n");
   if (!result.ok || !streamingResult.ok) failed = true;
 
   if (options.tools === true) {
     const toolResult = await testFunctionCalling(state.profile, apiKey);
-    stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\\n");
-    stdout.write(toolResult.message + "\\n");
+    stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\n");
+    stdout.write(toolResult.message + "\n");
     if (!toolResult.ok) failed = true;
   }
   if (failed) process.exitCode = 1;
