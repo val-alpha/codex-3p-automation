@@ -455,9 +455,18 @@ async function restore(force: boolean): Promise<void> {
     stdout.write("No managed provider config to restore.\n");
     return;
   }
+  if (isChatMode(state.profile)) await stopCompatibilityProxy(state.profile);
   await restoreCodexConfig(force);
   await removeCredential(state.profile.id);
-  stdout.write("Original Codex config restored. Managed provider credential and token helper removed.\n");
+  stdout.write("Original Codex config restored. Managed provider credential, token helper, and local proxy stopped.\n");
+}
+
+async function serveProxyCommand(): Promise<void> {
+  const state = await getPersistedState();
+  if (!state || !isChatMode(state.profile)) {
+    throw new Error("No active Chat Completions profile is configured. Run setup with CODEX_UPSTREAM_API=chat-completions first.");
+  }
+  await serveCompatibilityProxy(state.profile, state.profile.proxyPort ?? 8765);
 }
 
 async function main(): Promise<void> {
