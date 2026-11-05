@@ -35,11 +35,11 @@ npm start
 
 On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
-The setup wizard defaults to OpenRouter and \`https://openrouter.ai/api/v1\`; it does not hard-code a model ID. Set \`CODEX_MODEL\` in a project \`.env\` file or pass \`--model\` during setup. Choose the upstream protocol with \`CODEX_UPSTREAM_API=responses\` or \`CODEX_UPSTREAM_API=chat-completions\`. An explicit \`--model\` or \`--upstream-api\` value overrides the matching environment setting. If no model is configured, the wizard asks for one.
+The setup wizard defaults to OpenRouter and `https://openrouter.ai/api/v1`; it does not hard-code a model ID. Set `CODEX_MODEL` in a project `.env` file or pass `--model` during setup. Choose the upstream protocol with `CODEX_UPSTREAM_API=responses` or `CODEX_UPSTREAM_API=chat-completions`. An explicit `--model` or `--upstream-api` value overrides the matching environment setting. If no model is configured, the wizard asks for one.
 
-For \`responses\`, the app tests \`POST /responses\` directly. For \`chat-completions\`, it tests \`POST /chat/completions\` (text, SSE, and function calling), then configures Codex to use a local bridge at \`http://127.0.0.1:8765/v1\`. The bridge translates Codex Responses requests and responses to/from Chat Completions. The API key is still entered via a masked prompt, encrypted with Windows DPAPI, and supplied to the local bridge through Codex's command-backed auth helper. The bridge binds only to loopback and forwards the Authorization token to the upstream provider.
+For `responses`, the app tests `POST /responses` directly. For `chat-completions`, it tests `POST /chat/completions` (text, SSE, and function calling), then configures Codex to use a local bridge at `http://127.0.0.1:8765/v1`. The bridge translates Codex Responses requests and responses to/from Chat Completions. The API key is still entered via a masked prompt, encrypted with Windows DPAPI, and supplied to the local bridge through Codex's command-backed auth helper. The bridge binds only to loopback and forwards the Authorization token to the upstream provider.
 
-The Chat Completions bridge preserves text, function tool definitions, function calls/results, streaming, and in-memory \`previous_response_id\` context while the bridge process stays running. It currently supports function tools only; built-in Responses tools such as web search are not translated. It degrades Responses forced/required tool selection to Chat Completions \`auto\` because some model routes only support \`auto\`. This is a compatibility layer, not a guarantee that every Responses API feature is available on every Chat Completions model.
+The Chat Completions bridge preserves text, function tool definitions, function calls/results, streaming, and in-memory `previous_response_id` context while the bridge process stays running. It currently supports function tools only; built-in Responses tools such as web search are not translated. It degrades Responses forced/required tool selection to Chat Completions `auto` because some model routes only support `auto`. This is a compatibility layer, not a guarantee that every Responses API feature is available on every Chat Completions model.
 ## Commands
 
 ```powershell
@@ -66,21 +66,21 @@ notepad .env
 
 Set the model and upstream protocol you want to use:
 
-\`\`\`dotenv
+```dotenv
 CODEX_MODEL=stealth/crouton-alpha
 CODEX_UPSTREAM_API=chat-completions
 CODEX_PROXY_PORT=8765
-\`\`\`
+```
 
 Then run setup:
 
-\`\`\`powershell
+```powershell
 npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --reasoning high
-\`\`\`
+```
 
-The wizard uses \`CODEX_MODEL\` and \`CODEX_UPSTREAM_API\` as prompt defaults. You can also pass \`--model <id>\` or \`--upstream-api <mode>\` explicitly. \`.env\` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
+The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
 
-To use a provider that implements Responses directly, set \`CODEX_UPSTREAM_API=responses\`. To use a Chat Completions-only model such as the Crouton Alpha API documented by OpenRouter, set \`CODEX_UPSTREAM_API=chat-completions\`.
+To use a provider that implements Responses directly, set `CODEX_UPSTREAM_API=responses`. To use a Chat Completions-only model such as the Crouton Alpha API documented by OpenRouter, set `CODEX_UPSTREAM_API=chat-completions`.
 ### Custom provider endpoints
 
 ```powershell
