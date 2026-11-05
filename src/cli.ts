@@ -304,8 +304,8 @@ async function setup(options: CliOptions): Promise<void> {
     reasoningEffort: effortInput,
     upstreamApi,
     proxyPort,
-    modelContextWindow,
-    modelAutoCompactTokenLimit,
+    ...(modelContextWindow !== undefined ? { modelContextWindow } : {}),
+    ...(modelAutoCompactTokenLimit !== undefined ? { modelAutoCompactTokenLimit } : {}),
     createdAt: new Date().toISOString()
   };
 
