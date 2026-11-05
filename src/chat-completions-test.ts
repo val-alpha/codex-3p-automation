@@ -25,13 +25,44 @@ export function getChatCompletionsEndpoint(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "") + "/chat/completions";
 }
 
+/**
+ * Keep setup probes bounded while leaving enough room for reasoning models.
+ * OpenRouter counts reasoning and visible text/tool output in the same
+ * max_tokens budget. Minimal effort keeps the probe inexpensive on providers
+ * that implement OpenAI-style reasoning effort.
+ */
+export const CHAT_COMPLETIONS_PROBE_MAX_TOKENS = 4096;
+export const CHAT_COMPLETIONS_PROBE_REASONING_EFFORT = "minimal" as const;
+
 function buildBaseRequest(profile: ProviderProfile, messages: unknown[], stream: boolean): Record<string, unknown> {
   return {
     model: profile.model,
     messages,
-    max_tokens: 128,
+    max_tokens: CHAT_COMPLETIONS_PROBE_MAX_TOKENS,
+    reasoning: { effort: CHAT_COMPLETIONS_PROBE_REASONING_EFFORT },
     stream
   };
+}
+
+function describeUsage(payload: Record<string, unknown>): string {
+  const usage = asRecord(payload.usage);
+  if (!usage) return "";
+  const completion = typeof usage.completion_tokens === "number" ? usage.completion_tokens : null;
+  const details = asRecord(usage.completion_tokens_details);
+  const reasoning = details && typeof details.reasoning_tokens === "number"
+    ? details.reasoning_tokens
+    : null;
+  if (completion !== null && reasoning !== null) {
+    return " completion_tokens=" + completion +
+      " (reasoning_tokens=" + reasoning + ", visible=" + Math.max(0, completion - reasoning) + ")";
+  }
+  return completion !== null ? " completion_tokens=" + completion : "";
+}
+
+function lengthBudgetHint(finishReason: unknown): string {
+  return finishReason === "length"
+    ? " The output-token ceiling may have been consumed by reasoning before visible text or a tool call could be produced."
+    : "";
 }
 
 async function postChatCompletions(
@@ -101,7 +132,8 @@ export async function testChatCompletionsConnection(
         ok: false,
         endpoint,
         message: "The Chat Completions endpoint returned HTTP success but no assistant text. finish_reason=" +
-          String(choice?.finish_reason ?? "not provided") + "."
+          String(choice?.finish_reason ?? "not provided") + "." +
+          describeUsage(result.payload) + lengthBudgetHint(choice?.finish_reason)
       };
     }
     return {
@@ -128,6 +160,8 @@ export async function testChatCompletionsStreaming(
   const eventTypes = new Set<string>();
   let textReceived = false;
   let sawDone = false;
+  let usageDiagnostic = "";
+  let finishReason: unknown;
   let buffer = "";
 
   try {
@@ -171,8 +205,12 @@ export async function testChatCompletionsStreaming(
           const event = asRecord(JSON.parse(value));
           if (!event) continue;
           eventTypes.add(typeof event.object === "string" ? event.object : "chat.completion.chunk");
+          usageDiagnostic = describeUsage(event) || usageDiagnostic;
           const choices = Array.isArray(event.choices) ? event.choices : [];
           const choice = asRecord(choices[0]);
+          if (choice?.finish_reason !== null && choice?.finish_reason !== undefined) {
+            finishReason = choice.finish_reason;
+          }
           const delta = choice ? asRecord(choice.delta) : null;
           if (typeof delta?.content === "string" && delta.content.length > 0) textReceived = true;
         } catch {
@@ -200,7 +238,10 @@ export async function testChatCompletionsStreaming(
       await reader.cancel().catch(() => undefined);
     }
 
-    if (!textReceived) throw new Error("The Chat Completions stream ended without assistant text.");
+    if (!textReceived) {
+      throw new Error("The Chat Completions stream ended without assistant text. finish_reason=" +
+        String(finishReason ?? "not provided") + "." + usageDiagnostic + lengthBudgetHint(finishReason));
+    }
     if (!sawDone) throw new Error("The Chat Completions stream ended without the [DONE] terminator.");
     return {
       ok: true,
@@ -257,7 +298,8 @@ export async function testChatCompletionsFunctionCalling(
       return {
         ok: false,
         message: "The endpoint returned HTTP success but no matching Chat Completions tool_call. finish_reason=" +
-          String(choice?.finish_reason ?? "not provided") + "."
+          String(choice?.finish_reason ?? "not provided") + "." +
+          describeUsage(result.payload) + lengthBudgetHint(choice?.finish_reason)
       };
     }
     let args: unknown;
