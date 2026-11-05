@@ -59,6 +59,16 @@ npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "http
 
 Press Enter to accept the displayed provider settings, then paste your OpenRouter API key only at the hidden API-key prompt. Never put the key in the command. The setup probes use the selected model; they do not silently switch to the paid default model.
 
+### Test a low-cost model
+
+You can use a different OpenRouter model ID during setup. For example, `stealth/crouton-alpha` is listed as a free model on OpenRouter at the time of writing:
+
+```powershell
+npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --model "stealth/crouton-alpha" --reasoning high
+```
+
+Press Enter to accept the displayed provider settings, then paste your OpenRouter API key only at the hidden API-key prompt. Never put the key in the command. The setup probes use the selected model; they do not silently switch to the paid default model.
+
 ### Custom Responses-compatible provider
 
 ```powershell
