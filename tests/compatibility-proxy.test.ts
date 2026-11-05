@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   chatCompletionToResponses,
   createCompatibilityProxyServer,
+  resolveChatMaxTokens,
   responsesInputToChatMessages,
   responsesRequestToChatRequest
 } from "../src/compatibility-proxy.js";
@@ -150,6 +151,43 @@ describe("Responses to Chat Completions request translation", () => {
       }
     }]);
     expect(request.messages).toEqual([{ role: "user", content: "Call the tool" }]);
+  });
+
+  it("preserves the requested output ceiling instead of silently scaling it by reasoning effort", () => {
+    expect(resolveChatMaxTokens(128)).toBe(128);
+    expect(resolveChatMaxTokens(4096)).toBe(4096);
+    expect(resolveChatMaxTokens(undefined)).toBeUndefined();
+    expect(resolveChatMaxTokens(Number.POSITIVE_INFINITY)).toBeUndefined();
+
+    const request = responsesRequestToChatRequest({
+      model: profile.model,
+      input: "Answer briefly",
+      max_output_tokens: 128,
+      reasoning: { effort: "high" }
+    });
+    expect(request.max_tokens).toBe(128);
+    expect(request.reasoning).toEqual({ effort: "high" });
+    expect(request).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("maps reasoning_effort shorthand without duplicating a nested effort", () => {
+    const shorthand = responsesRequestToChatRequest({
+      model: profile.model,
+      input: "Reason carefully",
+      max_output_tokens: 4096,
+      reasoning_effort: "high"
+    });
+    expect(shorthand.reasoning_effort).toBe("high");
+    expect(shorthand.max_tokens).toBe(4096);
+
+    const nestedWins = responsesRequestToChatRequest({
+      model: profile.model,
+      input: "Reason carefully",
+      reasoning: { effort: "minimal" },
+      reasoning_effort: "high"
+    });
+    expect(nestedWins.reasoning).toEqual({ effort: "minimal" });
+    expect(nestedWins).not.toHaveProperty("reasoning_effort");
   });
 
   it("maps Responses JSON schema output format to Chat Completions response_format", () => {
