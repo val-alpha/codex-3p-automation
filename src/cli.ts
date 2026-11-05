@@ -282,7 +282,7 @@ async function main(): Promise<void> {
   if (args.length === 0) {
     const state = await getPersistedState();
     if (!state) {
-      stdout.write("First run detected. Starting provider setup...\\n");
+      stdout.write("First run detected. Starting provider setup...\n");
       await setup({});
       return;
     }
@@ -293,9 +293,9 @@ async function main(): Promise<void> {
       throw new Error("The saved provider is incomplete or config.toml has drifted. Run npm start -- status, then repair with npm start -- setup or restore.");
     }
 
-    stdout.write("Using " + state.profile.name + " / " + state.profile.model + ". Launching Codex Desktop...\\n");
+    stdout.write("Using " + state.profile.name + " / " + state.profile.model + ". Launching Codex Desktop...\n");
     const launchResult = await launchCodexDesktop();
-    stdout.write(launchResult.message + "\\n");
+    stdout.write(launchResult.message + "\n");
     if (!launchResult.launched) process.exitCode = 1;
     return;
   }
