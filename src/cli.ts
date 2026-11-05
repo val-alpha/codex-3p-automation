@@ -404,29 +404,48 @@ async function test(options: CliOptions): Promise<void> {
   const state = await getPersistedState();
   if (!state) throw new Error("No active provider profile. Run setup first.");
   const apiKey = await readApiKey(state.profile.id);
-  const result = await testResponsesConnection(state.profile, apiKey);
-  const streamingResult = await testResponsesStreaming(state.profile, apiKey);
   let failed = false;
 
-  stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\n");
-  stdout.write("Endpoint: " + result.endpoint + "\n");
-  stdout.write("Model: " + result.model + "\n");
-  stdout.write("Result: " + result.message + "\n");
-  if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\r?\n/g, " ").slice(0, 160) + "\n");
+  if (isChatMode(state.profile)) {
+    const result = await testChatCompletionsConnection(state.profile, apiKey);
+    const streamingResult = await testChatCompletionsStreaming(state.profile, apiKey);
+    stdout.write("Chat Completions: " + (result.ok ? "OK" : "FAILED") + "\n");
+    stdout.write("Endpoint: " + result.endpoint + "\n");
+    stdout.write("Model: " + state.profile.model + "\n");
+    stdout.write(result.message + "\n");
+    stdout.write("Chat Completions SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\n");
+    stdout.write(streamingResult.message + "\n");
+    if (!result.ok || !streamingResult.ok) failed = true;
 
-  stdout.write("Responses SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\n");
-  stdout.write(streamingResult.message + "\n");
-  if (!streamingResult.ok && streamingResult.eventTypes.length > 0) {
-    stdout.write("Events observed: " + streamingResult.eventTypes.join(", ") + "\n");
-  }
-  if (!result.ok || !streamingResult.ok) failed = true;
+    if (options.tools === true) {
+      const toolResult = await testChatCompletionsFunctionCalling(state.profile, apiKey);
+      stdout.write("Chat Completions function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\n");
+      stdout.write(toolResult.message + "\n");
+      if (!toolResult.ok) failed = true;
+    }
+  } else {
+    const result = await testResponsesConnection(state.profile, apiKey);
+    const streamingResult = await testResponsesStreaming(state.profile, apiKey);
+    stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\n");
+    stdout.write("Endpoint: " + result.endpoint + "\n");
+    stdout.write("Model: " + result.model + "\n");
+    stdout.write("Result: " + result.message + "\n");
+    if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\r?\n/g, " ").slice(0, 160) + "\n");
+    stdout.write("Responses SSE: " + (streamingResult.ok ? "OK" : "FAILED") + "\n");
+    stdout.write(streamingResult.message + "\n");
+    if (!streamingResult.ok && streamingResult.eventTypes.length > 0) {
+      stdout.write("Events observed: " + streamingResult.eventTypes.join(", ") + "\n");
+    }
+    if (!result.ok || !streamingResult.ok) failed = true;
 
-  if (options.tools === true) {
-    const toolResult = await testFunctionCalling(state.profile, apiKey);
-    stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\n");
-    stdout.write(toolResult.message + "\n");
-    if (!toolResult.ok) failed = true;
+    if (options.tools === true) {
+      const toolResult = await testFunctionCalling(state.profile, apiKey);
+      stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\n");
+      stdout.write(toolResult.message + "\n");
+      if (!toolResult.ok) failed = true;
+    }
   }
+
   if (failed) process.exitCode = 1;
 }
 
