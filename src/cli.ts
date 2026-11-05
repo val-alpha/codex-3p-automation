@@ -222,6 +222,7 @@ async function status(): Promise<void> {
   }
 
   const hasCredential = await credentialExists(state.profile.id);
+  const configMatches = await codexConfigUsesProfile(state.profile);
   stdout.write("Codex 3P Automation status\n");
   stdout.write("Provider : " + state.profile.name + " (" + state.profile.id + ")\n");
   stdout.write("Endpoint : " + state.profile.baseUrl + "\n");
@@ -229,9 +230,13 @@ async function status(): Promise<void> {
   stdout.write("Protocol : OpenAI Responses API\n");
   stdout.write("Reasoning: " + state.profile.reasoningEffort + "\n");
   stdout.write("Credential: " + (hasCredential ? "present (encrypted)" : "MISSING") + "\n");
+  stdout.write("Config   : " + (configMatches ? "matches active profile" : "does not match active profile") + "\n");
   stdout.write("Applied  : " + state.lastAppliedAt + "\n");
-  stdout.write("Config   : " + getCodexConfigPath() + "\n");
-  if (!hasCredential) stdout.write("Run setup again to replace the missing credential.\n");
+  stdout.write("Path     : " + getCodexConfigPath() + "\n");
+  if (!hasCredential || !configMatches) {
+    stdout.write("Review config.toml or run setup again before opening a new Codex conversation.\n");
+    process.exitCode = 1;
+  }
 }
 
 async function test(options: CliOptions): Promise<void> {
