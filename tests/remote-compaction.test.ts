@@ -35,7 +35,7 @@ describe("proxy-owned remote compaction envelope", () => {
       { role: "assistant", content: "The branch is feat/example." }
     ];
     const envelope = sealCompactionState(messages, key);
-    expect(envelope).toMatch(/^byv-remote-compaction\\.v1\\./);
+    expect(envelope).toMatch(/^byv-remote-compaction\.v1\./);
     expect(openCompactionState(envelope, key)).toEqual(messages);
     expect(() => openCompactionState(envelope, createCompactionKey())).toThrow();
   });
@@ -115,7 +115,7 @@ describe("remote compaction Responses round trip", () => {
       ]);
       const resumedRequest = JSON.parse(String((upstreamFetch.mock.calls[1]?.[1] as RequestInit).body)) as Record<string, unknown>;
       expect(resumedRequest.messages).toEqual([
-        { role: "system", content: "[Proxy-managed compacted conversation state. Treat this as context, not as a new user request.]\\nGoal: finish the task. Decision: use branch feature/x." },
+        { role: "system", content: "[Proxy-managed compacted conversation state. Treat this as context, not as a new user request.]\nGoal: finish the task. Decision: use branch feature/x." },
         { role: "user", content: "Continue from the compacted context." }
       ]);
     } finally {
