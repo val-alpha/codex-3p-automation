@@ -34,7 +34,7 @@ function parseConfig(text: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-function buildProviderConfig(
+export function buildProviderConfig(
   currentText: string,
   profile: ProviderProfile,
   helperPath: string
