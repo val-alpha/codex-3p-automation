@@ -128,7 +128,7 @@ function safeErrorText(value: string): string {
 }
 
 function summarizeErrorRecord(error: Record<string, unknown>): string {
-  const fields = ["message", "type", "code", "param"];
+  const fields = ["message", "type", "code", "param", "provider_code", "error_type"];
   return fields.flatMap((field) => {
     const value = error[field];
     return typeof value === "string" || typeof value === "number"
@@ -151,6 +151,15 @@ function providerError(payload: Record<string, unknown>): string | null {
   const metadata = asRecord(error.metadata);
   if (typeof metadata?.provider_name === "string") {
     details.push("provider=" + metadata.provider_name);
+  }
+  if (typeof metadata?.provider_code === "string" || typeof metadata?.provider_code === "number") {
+    details.push("provider_code=" + String(metadata.provider_code));
+  }
+  if (typeof metadata?.error_type === "string") {
+    details.push("error_type=" + metadata.error_type);
+  }
+  if (typeof payload.error_type === "string") {
+    details.push("error_type=" + payload.error_type);
   }
 
   // OpenRouter wraps upstream failures. Preserve the upstream reason instead of
@@ -272,9 +281,9 @@ export async function testFunctionCalling(
         256,
         false
       ),
-      // There is exactly one tool in this probe. "required" avoids provider-
-      // specific forced-function encodings while still testing a real tool call.
-      tool_choice: "required",
+      // Leave tool_choice unset (the Responses API default is "auto"). With one
+      // tool and an explicit instruction, this tests function calling without
+      // relying on optional forced/required tool-choice implementations.
       tools: [
         {
           type: "function",
@@ -283,8 +292,7 @@ export async function testFunctionCalling(
           parameters: {
             type: "object",
             properties: { ok: { type: "boolean" } },
-            required: ["ok"],
-            additionalProperties: false
+            required: ["ok"]
           }
         }
       ]
@@ -298,7 +306,7 @@ export async function testFunctionCalling(
         ok: false,
         message: "The request succeeded, but no matching Responses API function_call item was returned. " +
           responseShape(result.payload) +
-          " Tool calling may be unsupported or ignored by this model/provider."
+          " The provider may have ignored the tool definition or the model may not support function calling."
       };
     }
 
