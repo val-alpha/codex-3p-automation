@@ -33,7 +33,7 @@ npm start
 
 On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
-The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming assistant text, SSE assistant text plus a terminal event (`response.completed`, or a compatible `[DONE]` terminator), and a forced function call. HTTP 200 with an empty response is not accepted. Compatibility probes request minimal reasoning with a 256-token output cap so a reasoning model is less likely to spend the whole probe budget thinking. If a provider still returns an incomplete response, diagnostics include the incomplete reason and available reasoning-token usage. The SSE probe understands both the event name in the SSE frame and the `type` field in its JSON payload, including a final frame without a trailing blank line.
+The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming assistant text, SSE assistant text plus a terminal event (`response.completed`, or a compatible `[DONE]` terminator), and a required function call. The function probe exposes one non-strict JSON-schema tool and uses `tool_choice: "required"` for broad provider compatibility, then validates the returned function name and JSON arguments. HTTP 200 with an empty response is not accepted. OpenRouter-wrapped upstream errors are surfaced with provider and upstream details while credential-like values are redacted. Compatibility probes request minimal reasoning with a 256-token output cap so a reasoning model is less likely to spend the whole probe budget thinking. If a provider still returns an incomplete response, diagnostics include the incomplete reason and available reasoning-token usage. The SSE probe understands both the event name in the SSE frame and the `type` field in its JSON payload, including a final frame without a trailing blank line.
 
 ## Commands
 
@@ -48,16 +48,6 @@ npm start -- restore --force
 ```
 
 Use `npm run dev -- <command>` while developing.
-
-### Test a low-cost model
-
-You can use a different OpenRouter model ID during setup. For example, `stealth/crouton-alpha` is listed as a free model on OpenRouter at the time of writing:
-
-```powershell
-npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --model "stealth/crouton-alpha" --reasoning high
-```
-
-Press Enter to accept the displayed provider settings, then paste your OpenRouter API key only at the hidden API-key prompt. Never put the key in the command. The setup probes use the selected model; they do not silently switch to the paid default model.
 
 ### Test a low-cost model
 
