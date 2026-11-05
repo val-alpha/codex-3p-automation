@@ -9,11 +9,20 @@ A Windows-first provider manager for OpenAI Codex Desktop. It supports providers
 - Uses Codex's supported command-backed provider authentication (`model_providers.<id>.auth.command`) to supply a Bearer token at runtime.
 - Tests the selected upstream protocol (Responses or Chat Completions) before changing Codex configuration.
 - Starts a loopback-only Responses-to-Chat-Completions bridge when the selected upstream only exposes Chat Completions.
-- Translates text, image input parts, function tools, tool-call results, non-streaming output, SSE streaming, and in-memory `previous_response_id` conversation context.
+- Translates text and image input, function tools (including Codex namespace-wrapped functions), tool-call results, non-streaming output, SSE text/tool-call streaming, and in-memory `previous_response_id` conversation context.
 - Creates a byte-for-byte baseline backup and supports guarded restore.
 - Launches the installed Codex Desktop app when it can be discovered.
 
 The API key is never written to `config.toml`, source control, command-line arguments, or application logs.
+
+## Provider compatibility at a glance
+
+| Upstream API | How Codex connects | Supported through this project |
+|---|---|---|
+| OpenAI Responses API | Codex connects directly to the configured provider | The provider's own Responses implementation determines feature support |
+| OpenAI Chat Completions API | Codex connects to the local Responses bridge | Text, image input, function tools, namespace-wrapped function tools, function calls/results, JSON output formats, streaming, and in-memory conversation continuation |
+
+A provider being described as "OpenAI-compatible" is not sufficient by itself. The API shape must match the selected upstream protocol. In Chat Completions mode the local bridge makes the provider look like a Responses endpoint to Codex; it does not make every Responses-only feature available upstream.
 
 ## Requirements
 
@@ -39,7 +48,7 @@ The setup wizard defaults to OpenRouter and `https://openrouter.ai/api/v1`; it d
 
 For `responses`, the app tests `POST /responses` directly. For `chat-completions`, it tests `POST /chat/completions` (text, SSE, and function calling), then configures Codex to use a local bridge at `http://127.0.0.1:8765/v1`. The bridge translates Codex Responses requests and responses to/from Chat Completions. The API key is still entered via a masked prompt, encrypted with Windows DPAPI, and supplied to the local bridge through Codex's command-backed auth helper. The bridge binds only to loopback and forwards the Authorization token to the upstream provider.
 
-The Chat Completions bridge preserves text, function tool definitions, function calls/results, streaming, and in-memory `previous_response_id` context while the bridge process stays running. It currently supports function tools only; built-in Responses tools such as web search are not translated. It degrades Responses forced/required tool selection to Chat Completions `auto` because some model routes only support `auto`. This is a compatibility layer, not a guarantee that every Responses API feature is available on every Chat Completions model.
+The Chat Completions bridge preserves text, image input, function tool definitions, namespace-wrapped function tools, function calls/results, streaming (including streamed tool calls), JSON/JSON-schema output formats, and in-memory `previous_response_id` context while the bridge process stays running. Codex namespace tools are flattened into provider-compatible function names for the upstream request and mapped back to their original namespace/name when the response returns. Freeform/custom tools inside a namespace and hosted Responses tools such as web search, file search, code interpreter, and computer use are not translated. It degrades Responses forced/required tool selection to Chat Completions `auto` because some model routes only support `auto`. This is a compatibility layer, not a guarantee that every Responses API feature is available on every Chat Completions model.
 ## Commands
 
 ```powershell
@@ -80,7 +89,19 @@ npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "http
 
 The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
 
-To use a provider that implements Responses directly, set `CODEX_UPSTREAM_API=responses`. To use a Chat Completions-only model such as the Crouton Alpha API documented by OpenRouter, set `CODEX_UPSTREAM_API=chat-completions`.
+To use a provider that implements Responses directly, set `CODEX_UPSTREAM_API=responses`. To use a Chat Completions-only model, set `CODEX_UPSTREAM_API=chat-completions`.
+
+### Reasoning and output-token budgets
+
+In Chat Completions mode, setup probes use a bounded `max_tokens: 4096` and request `reasoning.effort: "minimal"`. The probes use the same selected model you configured; the 4,096-token ceiling is a probe-only limit and does not set the model's normal Codex conversation budget.
+
+Reasoning tokens count against the total output ceiling on providers that implement reasoning this way. A small output limit can therefore be spent on reasoning before any visible text or tool call is returned. When a provider includes token usage details, failed probes report completion and reasoning token counts to help diagnose that case.
+
+Reasoning is not implemented uniformly by all OpenAI-compatible providers. If a provider explicitly rejects the optional `reasoning` request field, setup retries the probe without that field while keeping the 4,096-token ceiling. The retry is only for an explicit unsupported-parameter error; other authentication, model, rate-limit, or server failures are not hidden.
+
+At runtime, the bridge preserves the output-token ceiling sent by Codex: Responses `max_output_tokens` becomes Chat Completions `max_tokens`. The bridge forwards Codex's reasoning effort when supplied, without multiplying the token ceiling by an effort percentage. OpenRouter's published effort ratios are approximate provider-side allocations for models that support them, not a universal rule for every model. Reasoning usage may be billable depending on the upstream provider.
+
+See [the architecture notes](docs/architecture.md#reasoning-and-token-budgets) and [provider compatibility guide](docs/provider-compatibility.md).
 ### Custom provider endpoints
 
 ```powershell
@@ -97,7 +118,7 @@ API keys are only accepted through the masked prompt, not command-line flags.
 - Codex Desktop must be restarted to read changed config. The launcher does not silently terminate an existing process.
 - Some Desktop builds show a generic `Custom` label instead of the upstream model name. The configured model is still the default for new conversations; the picker is controlled by Codex and is not patched here.
 - Existing threads may retain their original provider. Start a new conversation after applying a provider.
-- Reasoning, image inputs, context limits and web search still depend on the upstream implementation. The Chat Completions bridge supports function tools and text/image input but not built-in Responses tools such as web search. `previous_response_id` context is held in memory and is lost when the bridge process stops.
+- Reasoning behavior, image support, context limits and model-specific features still depend on the upstream implementation. The Chat Completions bridge supports ordinary and namespace-wrapped function tools, but not hosted Responses tools such as web search, file search, code interpreter, or computer use. Custom/freeform tools inside namespaces are not translated. `previous_response_id` context is held in memory and is lost when the bridge process stops.
 - If a future Codex release rejects the config, use `restore` and check the current Codex config schema before retrying.
 
 ## Security model
