@@ -80,6 +80,8 @@ Set the model and upstream protocol you want to use:
 CODEX_MODEL=stealth/crouton-alpha
 CODEX_UPSTREAM_API=chat-completions
 CODEX_PROXY_PORT=8765
+CODEX_MODEL_CONTEXT_WINDOW=auto
+CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT=auto
 ```
 
 Then run setup:
@@ -91,6 +93,20 @@ npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "http
 The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
 
 To use a provider that implements Responses directly, set `CODEX_UPSTREAM_API=responses`. To use a Chat Completions-only model, set `CODEX_UPSTREAM_API=chat-completions`.
+
+### Context window and auto-compaction settings
+
+The setup command accepts `--context-window` and `--auto-compact-token-limit`; the matching environment variables are `CODEX_MODEL_CONTEXT_WINDOW` and `CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT`. Values accept integers or `k`/`m` suffixes (for example `256k`, `1m`) and `auto`.
+
+`auto` is the recommended default for unknown models: it omits the corresponding root-level setting and lets Codex use its own model/provider metadata. Do not assume every third-party model has a 1M context window. Only enter numeric values confirmed by the upstream model documentation. If both are numeric, the auto-compact threshold must be lower than the context window. Codex may clamp the threshold according to its own effective context-window rules.
+
+Example for a model whose documented context is 256k:
+
+```powershell
+npm start -- setup --context-window 256k --auto-compact-token-limit 210k
+```
+
+The generated `config.toml` places `model_context_window` and `model_auto_compact_token_limit` at the top level, never under `[model_providers.*]` or `[windows]`. `npm start -- status` reports the saved values and whether the config matches the active profile.
 
 ### Reasoning and output-token budgets
 
