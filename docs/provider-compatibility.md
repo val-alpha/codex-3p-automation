@@ -30,7 +30,7 @@ This is important for gateways that implement ordinary Responses requests but re
 
 Do not disable Codex's global `remote_compaction_v2` feature flag to work around this issue; that can select the legacy remote endpoint instead of the local fallback.
 
-After changing provider configuration, rerun setup/apply and restart Codex Desktop. Start a fresh conversation when testing: a thread already interrupted during compaction may remain in a failed state.
+After updating the project, run `npm start -- reapply` to refresh the saved Codex config without re-entering the API key, then restart Codex Desktop. Start a fresh conversation when testing: a thread already interrupted during compaction may remain in a failed state.
 
 ## Chat Completions bridge capability matrix
 
