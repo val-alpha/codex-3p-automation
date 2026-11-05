@@ -264,9 +264,22 @@ export function responsesRequestToChatRequest(body: JsonRecord, previousMessages
   if (typeof body.reasoning_effort === "string") request.reasoning_effort = body.reasoning_effort;
   const reasoning = asRecord(body.reasoning);
   if (reasoning) request.reasoning = reasoning;
-  const responseFormat = asRecord(body.text);
-  const format = responseFormat ? asRecord(responseFormat.format) : asRecord(body.response_format);
-  if (format) request.response_format = format;
+  const responseText = asRecord(body.text);
+  const format = responseText ? asRecord(responseText.format) : asRecord(body.response_format);
+  if (format?.type === "json_object") {
+    request.response_format = { type: "json_object" };
+  } else if (format?.type === "json_schema" && asRecord(format.schema)) {
+    const jsonSchema: JsonRecord = {
+      name: typeof format.name === "string" ? format.name : "response",
+      schema: format.schema
+    };
+    if (typeof format.strict === "boolean") jsonSchema.strict = format.strict;
+    request.response_format = { type: "json_schema", json_schema: jsonSchema };
+  } else if (format?.type === "json_schema" && asRecord(format.json_schema)) {
+    request.response_format = { type: "json_schema", json_schema: format.json_schema };
+  } else if (!responseText && format?.type === "json_object") {
+    request.response_format = format;
+  }
 
   const tools = convertTools(body.tools);
   if (tools) request.tools = tools;
