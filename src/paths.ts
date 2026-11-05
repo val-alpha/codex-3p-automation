@@ -47,3 +47,7 @@ export function getTokenHelperPath(profileId: string): string {
   assertSafeProfileId(profileId);
   return path.join(getAppHome(), "helpers", `${profileId}-token.ps1`);
 }
+
+export function getProxyPidPath(): string {
+  return path.join(getAppHome(), "compatibility-proxy.pid");
+}
