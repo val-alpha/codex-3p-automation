@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  CHAT_COMPLETIONS_PROBE_MAX_TOKENS,
+  CHAT_COMPLETIONS_PROBE_REASONING_EFFORT,
   testChatCompletionsConnection,
   testChatCompletionsFunctionCalling,
   testChatCompletionsStreaming
@@ -36,17 +38,25 @@ describe("Chat Completions compatibility probes", () => {
     expect(JSON.parse(String(init.body))).toMatchObject({
       model: "stealth/crouton-alpha",
       messages: [{ role: "user", content: "Reply with exactly the text OK." }],
+      max_tokens: CHAT_COMPLETIONS_PROBE_MAX_TOKENS,
+      reasoning: { effort: CHAT_COMPLETIONS_PROBE_REASONING_EFFORT },
       stream: false
     });
   });
 
   it("requires assistant text and reports empty completions as failure", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      choices: [{ message: { role: "assistant", content: null }, finish_reason: "length" }]
+      choices: [{ message: { role: "assistant", content: null }, finish_reason: "length" }],
+      usage: {
+        completion_tokens: 4096,
+        completion_tokens_details: { reasoning_tokens: 4096 }
+      }
     }), { status: 200, headers: { "content-type": "application/json" } })));
     const result = await testChatCompletionsConnection(profile, "test-key");
     expect(result.ok).toBe(false);
     expect(result.message).toContain("no assistant text");
+    expect(result.message).toContain("reasoning_tokens=4096");
+    expect(result.message).toContain("consumed by reasoning");
   });
 
   it("validates streaming text and the Chat Completions [DONE] terminator", async () => {
