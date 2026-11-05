@@ -33,7 +33,7 @@ npm start
 
 On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
-The setup wizard defaults to OpenRouter, `https://openrouter.ai/api/v1`, and `openai/gpt-6-sol`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming assistant text, SSE assistant text plus a terminal event (`response.completed`, or a compatible `[DONE]` terminator), and a required function call. The function probe exposes one non-strict JSON-schema tool and uses `tool_choice: "required"` for broad provider compatibility, then validates the returned function name and JSON arguments. HTTP 200 with an empty response is not accepted. OpenRouter-wrapped upstream errors are surfaced with provider and upstream details while credential-like values are redacted. Compatibility probes request minimal reasoning with a 256-token output cap so a reasoning model is less likely to spend the whole probe budget thinking. If a provider still returns an incomplete response, diagnostics include the incomplete reason and available reasoning-token usage. The SSE probe understands both the event name in the SSE frame and the `type` field in its JSON payload, including a final frame without a trailing blank line.
+The setup wizard defaults to OpenRouter and `https://openrouter.ai/api/v1`; it does not hard-code a model ID. Set `CODEX_MODEL` in a project `.env` file or pass `--model` during setup. If neither is provided, the wizard asks for a model ID. An explicit `--model` value takes precedence over `CODEX_MODEL`. The key is requested via a masked prompt. Before changing Codex config, the wizard requires three successful probes through `POST /responses`: non-streaming assistant text, SSE assistant text plus a terminal event (`response.completed`, or a compatible `[DONE]` terminator), and a required function call. The function probe exposes one non-strict JSON-schema tool and uses `tool_choice: "required"` for broad provider compatibility, then validates the returned function name and JSON arguments. HTTP 200 with an empty response is not accepted. OpenRouter-wrapped upstream errors are surfaced with provider and upstream details while credential-like values are redacted. Compatibility probes request minimal reasoning with a 256-token output cap so a reasoning model is less likely to spend the whole probe budget thinking. If a provider still returns an incomplete response, diagnostics include the incomplete reason and available reasoning-token usage. The SSE probe understands both the event name in the SSE frame and the `type` field in its JSON payload, including a final frame without a trailing blank line.
 
 ## Commands
 
@@ -49,15 +49,28 @@ npm start -- restore --force
 
 Use `npm run dev -- <command>` while developing.
 
-### Test a low-cost model
+### Configure the model through `.env`
 
-You can use a different OpenRouter model ID during setup. For example, `stealth/crouton-alpha` is listed as a free model on OpenRouter at the time of writing:
+The upstream model ID is environment-driven and is not hard-coded in the CLI. Start by copying the template:
 
 ```powershell
-npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --model "stealth/crouton-alpha" --reasoning high
+Copy-Item .env.example .env
+notepad .env
 ```
 
-Press Enter to accept the displayed provider settings, then paste your OpenRouter API key only at the hidden API-key prompt. Never put the key in the command. The setup probes use the selected model; they do not silently switch to the paid default model.
+Set the model you want to test:
+
+```dotenv
+CODEX_MODEL=stealth/crouton-alpha
+```
+
+Then run setup without a `--model` argument:
+
+```powershell
+npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --reasoning high
+```
+
+The wizard uses `CODEX_MODEL` as the model prompt default. An explicit `--model <id>` overrides the environment value. You can also define `CODEX_MODEL` in the shell or your process environment. `.env` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model; they do not silently switch to a paid default.
 
 ### Custom Responses-compatible provider
 
