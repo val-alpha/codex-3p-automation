@@ -130,6 +130,9 @@ API keys are entered using a masked prompt and encrypted with Windows DPAPI.
 }
 
 async function setup(options: CliOptions): Promise<void> {
+  if (options["api-key"] !== undefined || options.key !== undefined) {
+    throw new Error("API keys must be entered at the masked prompt, not passed as command-line arguments.");
+  }
   if (process.platform !== "win32") {
     throw new Error("Setup currently requires Windows 10/11 because credential encryption uses Windows DPAPI.");
   }
@@ -145,7 +148,7 @@ async function setup(options: CliOptions): Promise<void> {
     throw new Error("Invalid reasoning effort. Choose: " + ALLOWED_EFFORTS.join(", "));
   }
 
-  const apiKey = await promptSecret("Provider API key (input hidden)");
+  let apiKey = await promptSecret("Provider API key (input hidden)");
   const profile: ProviderProfile = {
     id: providerId,
     name,
@@ -158,16 +161,19 @@ async function setup(options: CliOptions): Promise<void> {
   stdout.write("\nTesting " + getResponsesEndpoint(baseUrl) + " ...\n");
   const result = await testResponsesConnection(profile, apiKey);
   if (!result.ok) {
+    apiKey = "";
     throw new Error("Provider connection test failed: " + result.message + ". No Codex config was changed.");
   }
   stdout.write("Responses API: OK (" + result.message + ")\n");
   const streamingResult = await testResponsesStreaming(profile, apiKey);
   if (!streamingResult.ok) {
+    apiKey = "";
     throw new Error("Responses API streaming test failed: " + streamingResult.message + ". No Codex config was changed.");
   }
   stdout.write("Responses SSE: OK (" + streamingResult.message + ")\n");
   const toolProbe = await testFunctionCalling(profile, apiKey);
   if (!toolProbe.ok) {
+    apiKey = "";
     throw new Error("Function-calling compatibility test failed: " + toolProbe.message + ". No Codex config was changed.");
   }
   stdout.write("Function calling: OK (" + toolProbe.message + ")\n");
@@ -179,6 +185,7 @@ async function setup(options: CliOptions): Promise<void> {
 
   try {
     await storeApiKey(profile.id, apiKey);
+    apiKey = "";
     const helperPath = await writeTokenHelper(profile.id);
     configPath = await applyCodexConfig(profile, helperPath);
   } catch (error) {
