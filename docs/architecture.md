@@ -78,4 +78,4 @@ The CLI resolves `--context-window` / `--auto-compact-token-limit` before the co
 
 When explicitly configured, `model_context_window` and `model_auto_compact_token_limit` are written as numeric **top-level** Codex settings. They are not provider-table capabilities. If both values are set, the threshold must be lower than the context window. The Codex runtime remains responsible for applying its effective-window/clamping behavior.
 
-The saved profile stores both values. `status` displays them, `reapply` writes them again from the saved profile, and the config consistency check detects drift. Invalid values fail before provider credentials or Codex config are changed.
+The saved profile stores both values. `status` displays them, `reapply` retains saved values unless the matching environment variable is explicitly set (including `auto` to clear a value), and the config consistency check detects drift. This lets users adjust compaction settings and reapply without entering the API key again. Invalid values fail before provider credentials or Codex config are changed.
