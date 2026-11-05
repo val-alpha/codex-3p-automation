@@ -830,6 +830,7 @@ async function summarizeConversation(
   const choice = asRecord(choices[0]);
   const message = asRecord(choice?.message);
   const summary = typeof message?.content === "string" ? message.content.trim() : "";
+  if (choice?.finish_reason === "length") throw new Error("Remote compaction summary was truncated by the upstream output limit.");
   if (!summary) throw new Error("Remote compaction model returned an empty summary.");
   const preservedInstructions = messages.filter((message) =>
     message.role === "system" || message.role === "developer");
