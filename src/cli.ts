@@ -5,10 +5,10 @@ import { applyCodexConfig, codexConfigUsesProfile, getPersistedState, restoreCod
 import { launchCodexDesktop } from "./desktop.js";
 import { getCodexConfigPath } from "./paths.js";
 import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection, testResponsesStreaming } from "./provider-test.js";
+import { loadProjectEnvironment, resolveModelOption } from "./environment.js";
 import type { CliOptions, ProviderProfile, ReasoningEffort } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
-const DEFAULT_MODEL = "openai/gpt-6-sol";
 const ALLOWED_EFFORTS: ReasoningEffort[] = ["minimal", "low", "medium", "high", "xhigh"];
 
 function parseArgs(args: string[]): { command: string; options: CliOptions } {
@@ -116,7 +116,7 @@ Setup options:
   --name <name>            Provider display name (default: OpenRouter)
   --provider-id <id>       Provider ID suffix (default: openrouter)
   --base-url <url>         API base URL (default: ${DEFAULT_BASE_URL})
-  --model <id>             Upstream model ID (default: ${DEFAULT_MODEL})
+  --model <id>             Upstream model ID (overrides CODEX_MODEL in .env)
   --reasoning <effort>     minimal|low|medium|high|xhigh (default: high)
 
 Examples:
@@ -124,6 +124,8 @@ Examples:
   npm start -- setup --name "Team Gateway" --provider-id team --base-url https://gateway.example/v1 --model vendor/model
   npm start -- test --tools
   npm start -- restore
+
+Model selection: set CODEX_MODEL in .env or pass --model <id>. If neither is set, setup prompts for the model ID.
 
 API keys are entered using a masked prompt and encrypted with Windows DPAPI.
 `);
@@ -281,6 +283,7 @@ async function restore(force: boolean): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  loadProjectEnvironment();
   const args = process.argv.slice(2);
   if (args.length === 0) {
     const state = await getPersistedState();
