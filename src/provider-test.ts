@@ -20,7 +20,8 @@ export function normalizeBaseUrl(value: string): string {
   if (trimmed.toLowerCase().endsWith("/responses")) {
     trimmed = trimmed.slice(0, -"/responses".length);
   }
-  return trimmed;
+  // Accept either an API root or a pasted full Responses URL, but persist only the API root.
+  return trimmed.replace(/\\/responses$/i, "");
 }
 
 export function getResponsesEndpoint(baseUrl: string): string {
@@ -56,7 +57,7 @@ async function postResponses(
   profile: ProviderProfile,
   apiKey: string,
   body: Record<string, unknown>
-): Promise<Record<string, unknown>> {
+): Promise<{ payload: Record<string, unknown>; status: number }> {
   const response = await fetch(getResponsesEndpoint(profile.baseUrl), {
     method: "POST",
     headers: {
@@ -95,7 +96,7 @@ async function postResponses(
   if (payload.error && typeof payload.error === "object") {
     throw new Error("The provider returned an API error: " + safeErrorText(JSON.stringify(payload.error)));
   }
-  return payload;
+  return { payload, status: response.status };
 }
 
 export async function testResponsesConnection(
@@ -104,17 +105,17 @@ export async function testResponsesConnection(
 ): Promise<ConnectionTestResult> {
   const endpoint = getResponsesEndpoint(profile.baseUrl);
   try {
-    const payload = await postResponses(profile, apiKey, {
+    const result = await postResponses(profile, apiKey, {
       model: profile.model,
       input: "Reply with exactly the text OK.",
       max_output_tokens: 64,
       store: false,
       stream: false
     });
-    const text = extractText(payload);
+    const text = extractText(result.payload);
     return {
       ok: true,
-      status: 200,
+      status: result.status,
       model: profile.model,
       endpoint,
       message: text ? "Responses API inference succeeded." : "Responses API returned HTTP success; no output_text was found.",
@@ -136,7 +137,7 @@ export async function testFunctionCalling(
 ): Promise<{ ok: boolean; message: string }> {
   const functionName = "codex_3p_automation_probe";
   try {
-    const payload = await postResponses(profile, apiKey, {
+    const result = await postResponses(profile, apiKey, {
       model: profile.model,
       input: "Call the codex_3p_automation_probe function with ok set to true. Do not answer in text.",
       max_output_tokens: 128,
@@ -159,7 +160,7 @@ export async function testFunctionCalling(
       ]
     });
 
-    const output = payload.output;
+    const output = result.payload.output;
     const found = Array.isArray(output) && output.some((item) => {
       if (!item || typeof item !== "object") return false;
       const candidate = item as Record<string, unknown>;
