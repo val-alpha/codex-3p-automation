@@ -25,14 +25,6 @@ async function atomicWrite(filePath: string, data: string): Promise<void> {
   await rename(temporaryPath, filePath);
 }
 
-export function getCodexProviderBaseUrl(profile: ProviderProfile): string {
-  if ((profile.upstreamApi || "responses") === "chat-completions") {
-    const port = profile.proxyPort ?? 8765;
-    return "http://127.0.0.1:" + String(port) + "/v1";
-  }
-  return profile.baseUrl;
-}
-
 function asConfigRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
