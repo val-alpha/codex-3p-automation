@@ -378,15 +378,22 @@ async function status(): Promise<void> {
   const hasCredential = await credentialExists(state.profile.id);
   const configMatches = await codexConfigUsesProfile(state.profile);
   stdout.write("Codex 3P Automation status\n");
-  stdout.write("Provider : " + state.profile.name + " (" + state.profile.id + ")\n");
-  stdout.write("Endpoint : " + state.profile.baseUrl + "\n");
-  stdout.write("Model    : " + state.profile.model + "\n");
-  stdout.write("Protocol : OpenAI Responses API\n");
-  stdout.write("Reasoning: " + state.profile.reasoningEffort + "\n");
-  stdout.write("Credential: " + (hasCredential ? "present (encrypted)" : "MISSING") + "\n");
-  stdout.write("Config   : " + (configMatches ? "matches active profile" : "does not match active profile") + "\n");
-  stdout.write("Applied  : " + state.lastAppliedAt + "\n");
-  stdout.write("Path     : " + getCodexConfigPath() + "\n");
+  stdout.write("Provider    : " + state.profile.name + " (" + state.profile.id + ")\n");
+  stdout.write("Endpoint    : " + state.profile.baseUrl + "\n");
+  stdout.write("Model       : " + state.profile.model + "\n");
+  stdout.write("Upstream API: " + (state.profile.upstreamApi || "responses") + "\n");
+  if (isChatMode(state.profile)) {
+    const port = state.profile.proxyPort ?? 8765;
+    const health = await readProxyHealth(port);
+    stdout.write("Local proxy : " + (health?.providerId === state.profile.id && health.model === state.profile.model
+      ? "running at 127.0.0.1:" + String(port)
+      : "NOT RUNNING") + "\n");
+  }
+  stdout.write("Reasoning   : " + state.profile.reasoningEffort + "\n");
+  stdout.write("Credential  : " + (hasCredential ? "present (encrypted)" : "MISSING") + "\n");
+  stdout.write("Config      : " + (configMatches ? "matches active profile" : "does not match active profile") + "\n");
+  stdout.write("Applied     : " + state.lastAppliedAt + "\n");
+  stdout.write("Path        : " + getCodexConfigPath() + "\n");
   if (!hasCredential || !configMatches) {
     stdout.write("Review config.toml or run setup again before opening a new Codex conversation.\n");
     process.exitCode = 1;
