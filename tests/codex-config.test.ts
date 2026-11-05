@@ -46,7 +46,7 @@ describe("Codex custom provider config", () => {
   });
 
   it("omits token limits when set to auto rather than inventing a context size", () => {
-    const original = "model_context_window = 512000\\nmodel_auto_compact_token_limit = 400000\\n";
+    const original = "model_context_window = 512000\nmodel_auto_compact_token_limit = 400000\n";
     const parsed = TOML.parse(buildProviderConfig(original, profile, "C:\\helper.ps1")) as Record<string, any>;
     expect(parsed.model_context_window).toBeUndefined();
     expect(parsed.model_auto_compact_token_limit).toBeUndefined();
