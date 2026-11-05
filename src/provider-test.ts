@@ -16,6 +16,10 @@ export function normalizeBaseUrl(value: string): string {
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && localHosts.includes(hostname))) {
     throw new Error("Base URL must use HTTPS. HTTP is allowed only for localhost.");
   }
+  // Codex appends /responses to base_url itself; accept pasted endpoint URLs but store only the API root.
+  if (trimmed.toLowerCase().endsWith("/responses")) {
+    trimmed = trimmed.slice(0, -"/responses".length);
+  }
   return trimmed;
 }
 
