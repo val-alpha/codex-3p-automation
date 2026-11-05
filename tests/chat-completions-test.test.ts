@@ -44,6 +44,25 @@ describe("Chat Completions compatibility probes", () => {
     });
   });
 
+  it("retries inference without reasoning when the provider rejects the optional extension", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Unsupported parameter: reasoning" } }), {
+        status: 400, headers: { "content-type": "application/json" }
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }]
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await testChatCompletionsConnection(profile, "test-key");
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const first = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit).body));
+    const retry = JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body));
+    expect(first.reasoning).toEqual({ effort: "minimal" });
+    expect(retry.reasoning).toBeUndefined();
+    expect(retry.max_tokens).toBe(CHAT_COMPLETIONS_PROBE_MAX_TOKENS);
+  });
+
   it("requires assistant text and reports empty completions as failure", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
       choices: [{ message: { role: "assistant", content: null }, finish_reason: "length" }],
