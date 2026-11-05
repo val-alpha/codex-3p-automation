@@ -68,9 +68,9 @@ describe("Codex custom provider config", () => {
       'model = "incorrect-nested-model"',
       'model_provider = "incorrect-nested-provider"',
       ''
-    ].join("\\n");
+    ].join("\n");
 
-    const parsed = TOML.parse(buildProviderConfig(original, profile, "C:\\\\helper.ps1")) as Record<string, any>;
+    const parsed = TOML.parse(buildProviderConfig(original, profile, "C:\\helper.ps1")) as Record<string, any>;
 
     expect(parsed.model).toBe(profile.model);
     expect(parsed.model_provider).toBe(profile.id);
