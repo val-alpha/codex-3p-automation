@@ -31,6 +31,12 @@ function runPowerShell(script: string, stdin?: string): Promise<string> {
       { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
     );
 
+    if (!child.stdin || !child.stdout || !child.stderr) {
+      child.kill();
+      reject(new Error("PowerShell process did not expose the expected input/output streams."));
+      return;
+    }
+
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
