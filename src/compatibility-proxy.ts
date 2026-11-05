@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { ProviderProfile } from "./types.js";
 import { getChatCompletionsEndpoint } from "./chat-completions-test.js";
@@ -22,6 +22,29 @@ interface ToolState {
   arguments: string;
 }
 
+interface NamespacedToolRef {
+  namespace: string;
+  name: string;
+}
+
+type NamespacedToolNameMap = ReadonlyMap<string, NamespacedToolRef>;
+
+const CHAT_COMPLETIONS_UNSUPPORTED_HOSTED_TOOLS = new Set([
+  "custom",
+  "web_search",
+  "web_search_preview",
+  "file_search",
+  "code_interpreter",
+  "computer",
+  "computer_use",
+  "computer_use_preview",
+  "image_generation",
+  "tool_search",
+  "mcp",
+  "shell",
+  "apply_patch"
+]);
+
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_STORED_TURNS = 100;
 const TURN_TTL_MS = 4 * 60 * 60 * 1000;
@@ -34,6 +57,37 @@ function asRecord(value: unknown): JsonRecord | null {
 
 function randomId(prefix: string): string {
   return prefix + randomUUID().replace(/-/g, "");
+}
+
+/**
+ * Chat Completions has no namespace field for function tools. Encode a
+ * Responses namespace into the upstream function name, then restore the
+ * original namespace/name pair when returning the function_call to Codex.
+ */
+function namespaceFunctionNameForChat(namespace: string, name: string): string {
+  const rawName = namespace + "__" + name;
+  const safeName = rawName.replace(/[^a-zA-Z0-9_-]/g, "_");
+  if (safeName.length <= 64) return safeName;
+  const suffix = createHash("sha256").update(rawName).digest("hex").slice(0, 10);
+  return safeName.slice(0, 53) + "_" + suffix;
+}
+
+function getNamespacedToolNameMap(toolsValue: unknown): Map<string, NamespacedToolRef> {
+  const result = new Map<string, NamespacedToolRef>();
+  if (!Array.isArray(toolsValue)) return result;
+  for (const toolValue of toolsValue) {
+    const tool = asRecord(toolValue);
+    if (tool?.type !== "namespace" || typeof tool.name !== "string" || !Array.isArray(tool.tools)) continue;
+    for (const childValue of tool.tools) {
+      const child = asRecord(childValue);
+      if (child?.type !== "function" || typeof child.name !== "string" || !child.name) continue;
+      result.set(namespaceFunctionNameForChat(tool.name, child.name), {
+        namespace: tool.name,
+        name: child.name
+      });
+    }
+  }
+  return result;
 }
 
 function jsonError(res: ServerResponse, status: number, message: string): void {
@@ -150,7 +204,9 @@ export function responsesInputToChatMessages(input: unknown, instructions?: unkn
       const callId = typeof item.call_id === "string"
         ? item.call_id
         : (typeof item.id === "string" ? item.id : randomId("call_"));
-      const name = typeof item.name === "string" ? item.name : "";
+      const responseName = typeof item.name === "string" ? item.name : "";
+      const namespace = typeof item.namespace === "string" && item.namespace ? item.namespace : "";
+      const name = namespace ? namespaceFunctionNameForChat(namespace, responseName) : responseName;
       const args = typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments ?? {});
       const previous = messages[messages.length - 1];
       if (previous?.role === "assistant" && Array.isArray(previous.tool_calls)) {
@@ -202,25 +258,68 @@ export function responsesInputToChatMessages(input: unknown, instructions?: unkn
 function convertTools(toolsValue: unknown): JsonRecord[] | undefined {
   if (toolsValue === undefined) return undefined;
   if (!Array.isArray(toolsValue)) throw new Error("Responses tools must be an array.");
+
   const tools: JsonRecord[] = [];
-  for (const toolValue of toolsValue) {
-    const tool = asRecord(toolValue);
-    if (!tool) throw new Error("Responses tools contains an invalid item.");
-    if (tool.type !== "function") {
-      throw new Error("The local Chat Completions bridge currently supports function tools only; received " +
-        String(tool.type ?? "unknown") + ".");
-    }
-    const name = typeof tool.name === "string" ? tool.name : "";
+  const usedNames = new Set<string>();
+  const addFunction = (name: string, parameters: unknown, description?: string): void => {
     if (!name) throw new Error("Responses function tool is missing its name.");
+    if (usedNames.has(name)) {
+      throw new Error("Responses tools contain a function-name collision after namespace translation: " + name + ".");
+    }
+    usedNames.add(name);
     const fn: JsonRecord = {
       name,
-      parameters: asRecord(tool.parameters) || { type: "object", properties: {} }
+      parameters: asRecord(parameters) || { type: "object", properties: {} }
     };
-    if (typeof tool.description === "string") fn.description = tool.description;
+    if (description) fn.description = description;
     // Do not forward Responses-only strict-mode metadata to providers that only
     // advertise conventional Chat Completions function schemas.
     tools.push({ type: "function", function: fn });
+  };
+
+  for (const toolValue of toolsValue) {
+    const tool = asRecord(toolValue);
+    if (!tool) throw new Error("Responses tools contains an invalid item.");
+
+    if (tool.type === "function") {
+      const name = typeof tool.name === "string" ? tool.name : "";
+      addFunction(name, tool.parameters, typeof tool.description === "string" ? tool.description : undefined);
+      continue;
+    }
+
+    if (tool.type === "namespace") {
+      const namespace = typeof tool.name === "string" ? tool.name : "";
+      if (!namespace) throw new Error("Responses namespace tool is missing its name.");
+      if (!Array.isArray(tool.tools)) throw new Error("Responses namespace " + namespace + " must contain a tools array.");
+      for (const childValue of tool.tools) {
+        const child = asRecord(childValue);
+        if (!child) throw new Error("Responses namespace " + namespace + " contains an invalid nested tool.");
+        // Chat Completions has no representation for freeform custom tools.
+        if (child.type === "custom") continue;
+        if (child.type !== "function") {
+          throw new Error("Unsupported nested Responses namespace tool type: " + String(child.type ?? "unknown") + ".");
+        }
+        const originalName = typeof child.name === "string" ? child.name : "";
+        const chatName = namespaceFunctionNameForChat(namespace, originalName);
+        const descriptions = [
+          typeof tool.description === "string" ? tool.description.trim() : "",
+          typeof child.description === "string" ? child.description.trim() : ""
+        ].filter(Boolean);
+        addFunction(chatName, child.parameters, descriptions.length ? descriptions.join("\n\n") : undefined);
+      }
+      continue;
+    }
+
+    // Hosted Responses tools cannot execute through a provider's Chat
+    // Completions endpoint. Omit them without blocking ordinary chat or
+    // provider function calls. Unknown tool types still fail loudly.
+    if (typeof tool.type === "string" && CHAT_COMPLETIONS_UNSUPPORTED_HOSTED_TOOLS.has(tool.type)) {
+      continue;
+    }
+    throw new Error("The local Chat Completions bridge cannot translate Responses tool type: " +
+      String(tool.type ?? "unknown") + ".");
   }
+
   return tools;
 }
 
@@ -282,9 +381,9 @@ export function responsesRequestToChatRequest(body: JsonRecord, previousMessages
   }
 
   const tools = convertTools(body.tools);
-  if (tools) request.tools = tools;
+  if (tools && tools.length > 0) request.tools = tools;
   const toolChoice = convertToolChoice(body.tool_choice);
-  if (toolChoice !== undefined && tools) request.tool_choice = toolChoice;
+  if (toolChoice !== undefined && tools && tools.length > 0) request.tool_choice = toolChoice;
 
   if (body.stream === true) request.stream_options = { include_usage: true };
   return request;
@@ -310,7 +409,7 @@ function usageToResponses(usageValue: unknown): JsonRecord | undefined {
   return result;
 }
 
-function responseMessageFromChat(messageValue: unknown): {
+function responseMessageFromChat(messageValue: unknown, namespacedToolNames: NamespacedToolNameMap = new Map()): {
   items: JsonRecord[];
   outputText: string;
   assistantMessage: ChatMessage;
@@ -344,11 +443,13 @@ function responseMessageFromChat(messageValue: unknown): {
     if (!call || !fn || typeof fn.name !== "string") continue;
     const callId = typeof call.id === "string" ? call.id : randomId("call_");
     const args = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments ?? {});
+    const namespacedTool = namespacedToolNames.get(fn.name);
     items.push({
       id: randomId("fc_"),
       type: "function_call",
       call_id: callId,
-      name: fn.name,
+      name: namespacedTool?.name ?? fn.name,
+      ...(namespacedTool ? { namespace: namespacedTool.namespace } : {}),
       arguments: args,
       status: "completed"
     });
@@ -369,12 +470,13 @@ function responseMessageFromChat(messageValue: unknown): {
 export function chatCompletionToResponses(
   payload: JsonRecord,
   requestedModel: string,
-  responseId = randomId("resp_")
+  responseId = randomId("resp_"),
+  namespacedToolNames: NamespacedToolNameMap = new Map()
 ): JsonRecord {
   const choices = Array.isArray(payload.choices) ? payload.choices : [];
   const choice = asRecord(choices[0]);
   const message = choice ? choice.message : undefined;
-  const mapped = responseMessageFromChat(message);
+  const mapped = responseMessageFromChat(message, namespacedToolNames);
   const finishReason = choice?.finish_reason;
   const incomplete = finishReason === "length";
   const response: JsonRecord = {
@@ -420,6 +522,7 @@ async function streamChatAsResponses(
   responseId: string,
   requestMessages: ChatMessage[],
   turns: Map<string, StoredTurn>,
+  namespacedToolNames: NamespacedToolNameMap,
   apiKey: string
 ): Promise<void> {
   if (!upstream.body) throw new Error("Upstream Chat Completions response has no stream body.");
@@ -590,11 +693,13 @@ async function streamChatAsResponses(
   const assistantToolCalls: JsonRecord[] = [];
   for (const [toolIndex, tool] of toolStates.entries()) {
     if (!tool.name) continue;
+    const namespacedTool = namespacedToolNames.get(tool.name);
     const item: JsonRecord = {
       id: tool.id,
       type: "function_call",
       call_id: tool.callId,
-      name: tool.name,
+      name: namespacedTool?.name ?? tool.name,
+      ...(namespacedTool ? { namespace: namespacedTool.namespace } : {}),
       arguments: tool.arguments,
       status: "completed"
     };
@@ -700,8 +805,10 @@ async function handleResponses(
   }
 
   let chatBody: JsonRecord;
+  let namespacedToolNames: Map<string, NamespacedToolRef>;
   try {
     chatBody = responsesRequestToChatRequest(body, previousMessages);
+    namespacedToolNames = getNamespacedToolNameMap(body.tools);
     if (typeof chatBody.model !== "string" || !chatBody.model) chatBody.model = profile.model;
   } catch (error) {
     jsonError(res, 400, error instanceof Error ? error.message : "Could not translate Responses request.");
@@ -735,7 +842,16 @@ async function handleResponses(
           safeErrorText(raw || contentType || "unknown content type", apiKey));
         return;
       }
-      await streamChatAsResponses(upstream, res, profile.model, responseId, chatBody.messages as ChatMessage[], turns, apiKey);
+      await streamChatAsResponses(
+        upstream,
+        res,
+        profile.model,
+        responseId,
+        chatBody.messages as ChatMessage[],
+        turns,
+        namespacedToolNames,
+        apiKey
+      );
       return;
     }
 
@@ -748,13 +864,13 @@ async function handleResponses(
       jsonError(res, 502, safeErrorText(JSON.stringify(payload.error), apiKey));
       return;
     }
-    const response = chatCompletionToResponses(payload, profile.model, responseId);
+    const response = chatCompletionToResponses(payload, profile.model, responseId, namespacedToolNames);
     const choice = asRecord(Array.isArray(payload.choices) ? payload.choices[0] : null);
     const message = asRecord(choice?.message);
     if (message) {
       storeTurn(turns, responseId, [
         ...(chatBody.messages as ChatMessage[]),
-        responseMessageFromChat(message).assistantMessage
+        responseMessageFromChat(message, namespacedToolNames).assistantMessage
       ]);
     }
     res.writeHead(200, {
