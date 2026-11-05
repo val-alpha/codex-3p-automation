@@ -31,6 +31,19 @@ describe("Codex custom provider config", () => {
     expect(result).not.toContain("sk-or-");
   });
 
+  it("routes Chat Completions profiles through the loopback Responses bridge", () => {
+    const chatProfile: ProviderProfile = {
+      ...profile,
+      upstreamApi: "chat-completions",
+      proxyPort: 9876
+    };
+    const output = buildProviderConfig("", chatProfile, "C:\\helper.ps1");
+    const parsed = TOML.parse(output) as Record<string, any>;
+    expect(parsed.model_providers[chatProfile.id].wire_api).toBe("responses");
+    expect(parsed.model_providers[chatProfile.id].base_url).toBe("http://127.0.0.1:9876/v1");
+    expect(parsed.model).toBe(chatProfile.model);
+  });
+
   it("preserves unrelated provider entries", () => {
     const original = [
       '[model_providers.local]',
