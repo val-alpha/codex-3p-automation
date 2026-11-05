@@ -1,11 +1,15 @@
+import { spawn } from "node:child_process";
+import { readFile, rm } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, restoreCredentialFiles, snapshotCredentialFiles, storeApiKey, writeTokenHelper } from "./credentials.js";
 import { applyCodexConfig, codexConfigUsesProfile, getPersistedState, restoreCodexConfig } from "./codex-config.js";
 import { launchCodexDesktop } from "./desktop.js";
-import { getCodexConfigPath } from "./paths.js";
+import { getCodexConfigPath, getProxyPidPath } from "./paths.js";
 import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection, testResponsesStreaming } from "./provider-test.js";
-import { loadProjectEnvironment, resolveModelOption } from "./environment.js";
+import { loadProjectEnvironment, resolveModelOption, resolveProxyPort, resolveUpstreamApi } from "./environment.js";
+import { testChatCompletionsConnection, testChatCompletionsFunctionCalling, testChatCompletionsStreaming, getChatCompletionsEndpoint } from "./chat-completions-test.js";
+import { serveCompatibilityProxy } from "./compatibility-proxy.js";
 import type { CliOptions, ProviderProfile, ReasoningEffort } from "./types.js";
 
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
