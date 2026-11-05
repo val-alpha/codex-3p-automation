@@ -341,6 +341,19 @@ function convertToolChoice(value: unknown): unknown {
   throw new Error("Unsupported Responses tool_choice value for Chat Completions translation.");
 }
 
+/**
+ * Resolve the Chat Completions output ceiling without changing the caller's
+ * budget. OpenRouter's effort percentages describe how the provider may split
+ * this total between reasoning and visible output; they are not a formula for
+ * increasing max_tokens. Raising the cap silently can increase billable usage.
+ */
+export function resolveChatMaxTokens(requestedMaxTokens: unknown): number | undefined {
+  if (typeof requestedMaxTokens !== "number" || !Number.isFinite(requestedMaxTokens) || requestedMaxTokens <= 0) {
+    return undefined;
+  }
+  return Math.floor(requestedMaxTokens);
+}
+
 export function responsesRequestToChatRequest(body: JsonRecord, previousMessages?: ChatMessage[]): JsonRecord {
   const inputMessages = responsesInputToChatMessages(body.input, body.instructions);
   const messages = previousMessages ? [...previousMessages, ...inputMessages] : inputMessages;
@@ -352,17 +365,24 @@ export function responsesRequestToChatRequest(body: JsonRecord, previousMessages
     stream: body.stream === true
   };
 
-  if (typeof body.max_output_tokens === "number") request.max_tokens = body.max_output_tokens;
-  else if (typeof body.max_tokens === "number") request.max_tokens = body.max_tokens;
+  const requestedMaxTokens = body.max_output_tokens ?? body.max_tokens;
+  const maxTokens = resolveChatMaxTokens(requestedMaxTokens);
+  if (maxTokens !== undefined) request.max_tokens = maxTokens;
   if (typeof body.temperature === "number") request.temperature = body.temperature;
   if (typeof body.top_p === "number") request.top_p = body.top_p;
   if (Array.isArray(body.stop) || typeof body.stop === "string") request.stop = body.stop;
   if (typeof body.presence_penalty === "number") request.presence_penalty = body.presence_penalty;
   if (typeof body.frequency_penalty === "number") request.frequency_penalty = body.frequency_penalty;
   if (typeof body.parallel_tool_calls === "boolean") request.parallel_tool_calls = body.parallel_tool_calls;
-  if (typeof body.reasoning_effort === "string") request.reasoning_effort = body.reasoning_effort;
   const reasoning = asRecord(body.reasoning);
   if (reasoning) request.reasoning = reasoning;
+  // OpenRouter documents reasoning_effort as a shorthand for reasoning.effort.
+  // Avoid sending both when Codex already supplied the nested form, because
+  // upstream gateways may reject conflicting duplicate effort parameters.
+  if (typeof body.reasoning_effort === "string" &&
+      !(reasoning && typeof reasoning.effort === "string")) {
+    request.reasoning_effort = body.reasoning_effort;
+  }
   const responseText = asRecord(body.text);
   const format = responseText ? asRecord(responseText.format) : asRecord(body.response_format);
   if (format?.type === "json_object") {
