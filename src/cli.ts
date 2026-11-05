@@ -204,7 +204,7 @@ async function setup(options: CliOptions): Promise<void> {
   stdout.write("Config   : " + configPath + "\n");
   stdout.write("Credential: Windows DPAPI (user scoped)\n");
 
-  const launchAnswer = await promptLine("Launch Codex Desktop now? (y/N)", "N");
+  const launchAnswer = await promptLine("Launch Codex Desktop now? (Y/n)", "Y");
   if (/^(y|yes)$/i.test(launchAnswer)) {
     const launchResult = await launchCodexDesktop();
     stdout.write(launchResult.message + "\n");
@@ -278,7 +278,29 @@ async function restore(force: boolean): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const { command, options } = parseArgs(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  if (args.length === 0) {
+    const state = await getPersistedState();
+    if (!state) {
+      stdout.write("First run detected. Starting provider setup...\\n");
+      await setup({});
+      return;
+    }
+
+    const hasCredential = await credentialExists(state.profile.id);
+    const configMatches = await codexConfigUsesProfile(state.profile);
+    if (!hasCredential || !configMatches) {
+      throw new Error("The saved provider is incomplete or config.toml has drifted. Run npm start -- status, then repair with npm start -- setup or restore.");
+    }
+
+    stdout.write("Using " + state.profile.name + " / " + state.profile.model + ". Launching Codex Desktop...\\n");
+    const launchResult = await launchCodexDesktop();
+    stdout.write(launchResult.message + "\\n");
+    if (!launchResult.launched) process.exitCode = 1;
+    return;
+  }
+
+  const { command, options } = parseArgs(args);
   switch (command) {
     case "setup":
       await setup(options);
