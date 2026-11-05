@@ -92,11 +92,11 @@ export function buildProviderConfig(
     name: profile.name,
     base_url: getCodexProviderBaseUrl(profile),
     wire_api: "responses",
-    // Third-party providers often implement ordinary Responses requests but not
-    // Codex's remote compaction protocol. "unsupported" selects Codex's own
-    // summarization flow; it does not disable automatic context compaction.
+    // The local Chat Completions bridge implements the Codex V2 trigger /
+    // compaction-item round trip itself. Direct Responses providers remain on
+    // Codex's built-in local summarization path unless separately verified.
     capabilities: {
-      remote_compaction: "unsupported"
+      remote_compaction: (profile.upstreamApi || "responses") === "chat-completions" ? "v2" : "unsupported"
     },
     supports_websockets: false,
     supports_standalone_web_search: false,
