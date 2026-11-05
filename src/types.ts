@@ -1,4 +1,5 @@
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
+export type UpstreamApi = "responses" | "chat-completions";
 
 export interface ProviderProfile {
   id: string;
@@ -6,6 +7,10 @@ export interface ProviderProfile {
   baseUrl: string;
   model: string;
   reasoningEffort: ReasoningEffort;
+  /** Legacy profiles without this field default to the direct Responses API path. */
+  upstreamApi?: UpstreamApi;
+  /** Loopback port used only by the Chat Completions compatibility bridge. */
+  proxyPort?: number;
   createdAt: string;
 }
 
