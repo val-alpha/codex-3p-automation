@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, storeApiKey, writeTokenHelper } from "./credentials.js";
+import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, restoreCredentialFiles, snapshotCredentialFiles, storeApiKey, writeTokenHelper } from "./credentials.js";
 import { applyCodexConfig, getPersistedState, restoreCodexConfig } from "./codex-config.js";
 import { launchCodexDesktop } from "./desktop.js";
 import { getCodexConfigPath } from "./paths.js";
@@ -163,21 +163,29 @@ async function setup(options: CliOptions): Promise<void> {
   stdout.write("Responses API: OK (" + result.message + ")\n");
 
   await ensureAppDirectories();
-  await storeApiKey(profile.id, apiKey);
-  const helperPath = await writeTokenHelper(profile.id);
+  const previousState = await getPersistedState();
+  const credentialSnapshot = await snapshotCredentialFiles(profile.id);
+  let configPath: string;
 
   try {
-    const configPath = await applyCodexConfig(profile, helperPath);
-    stdout.write("\nProvider configured successfully.\n");
-    stdout.write("Provider : " + profile.name + " (" + profile.id + ")\n");
-    stdout.write("Model    : " + profile.model + "\n");
-    stdout.write("Protocol : OpenAI Responses API\n");
-    stdout.write("Config   : " + configPath + "\n");
-    stdout.write("Credential: Windows DPAPI (user scoped)\n");
+    await storeApiKey(profile.id, apiKey);
+    const helperPath = await writeTokenHelper(profile.id);
+    configPath = await applyCodexConfig(profile, helperPath);
   } catch (error) {
-    await removeCredential(profile.id).catch(() => undefined);
+    await restoreCredentialFiles(profile.id, credentialSnapshot).catch(() => undefined);
     throw error;
   }
+
+  if (previousState && previousState.profile.id !== profile.id) {
+    await removeCredential(previousState.profile.id).catch(() => undefined);
+  }
+
+  stdout.write("\nProvider configured successfully.\n");
+  stdout.write("Provider : " + profile.name + " (" + profile.id + ")\n");
+  stdout.write("Model    : " + profile.model + "\n");
+  stdout.write("Protocol : OpenAI Responses API\n");
+  stdout.write("Config   : " + configPath + "\n");
+  stdout.write("Credential: Windows DPAPI (user scoped)\n");
 
   const launchAnswer = await promptLine("Launch Codex Desktop now? (y/N)", "N");
   if (/^(y|yes)$/i.test(launchAnswer)) {
