@@ -53,8 +53,8 @@ export function buildProviderConfig(
   if (previousManagedProviderId && previousManagedProviderId !== profile.id && previousManagedProviderId.startsWith("codex-3p-")) {
     delete providers[previousManagedProviderId];
   }
-  if (providers[profile.id] !== undefined) {
-    // This identifier is reserved for this tool. Do not overwrite a user-defined entry silently.
+  if (providers[profile.id] !== undefined && previousManagedProviderId !== profile.id) {
+    // Do not overwrite a provider that was not created by this tool.
     const existing = providers[profile.id] as Record<string, unknown> | null;
     if (!existing || existing.name !== profile.name || existing.base_url !== profile.baseUrl) {
       throw new Error(`Provider ID "${profile.id}" already exists with different settings. Choose another --provider-id.`);
