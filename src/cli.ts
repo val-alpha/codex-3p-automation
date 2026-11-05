@@ -1,0 +1,280 @@
+import { createInterface } from "node:readline/promises";
+import { stdin, stdout } from "node:process";
+import { randomUUID } from "node:crypto";
+import { ensureAppDirectories, credentialExists, readApiKey, removeCredential, storeApiKey, writeTokenHelper } from "./credentials.js";
+import { applyCodexConfig, getPersistedState, restoreCodexConfig } from "./codex-config.js";
+import { launchCodexDesktop } from "./desktop.js";
+import { getCodexConfigPath } from "./paths.js";
+import { getResponsesEndpoint, normalizeBaseUrl, testFunctionCalling, testResponsesConnection } from "./provider-test.js";
+import type { CliOptions, ProviderProfile, ReasoningEffort } from "./types.js";
+
+const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+const DEFAULT_MODEL = "openai/gpt-6-sol";
+const ALLOWED_EFFORTS: ReasoningEffort[] = ["minimal", "low", "medium", "high", "xhigh"];
+
+function parseArgs(args: string[]): { command: string; options: CliOptions } {
+  const command = args[0] || "help";
+  const options: CliOptions = {};
+  for (let index = 1; index < args.length; index += 1) {
+    const current = args[index];
+    if (!current?.startsWith("--")) continue;
+    const key = current.slice(2);
+    const value = args[index + 1];
+    if (value && !value.startsWith("--")) {
+      options[key] = value;
+      index += 1;
+    } else {
+      options[key] = true;
+    }
+  }
+  return { command, options };
+}
+
+function optionString(options: CliOptions, key: string, fallback: string): string {
+  const value = options[key];
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+function normalizeProviderId(value: string): string {
+  const slug = value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!slug) throw new Error("Provider ID must contain letters or numbers.");
+  const id = slug.startsWith("codex-3p-") ? slug : "codex-3p-" + slug;
+  if (id.length > 64) throw new Error("Provider ID must be 64 characters or fewer.");
+  return id;
+}
+
+function isReasoningEffort(value: string): value is ReasoningEffort {
+  return ALLOWED_EFFORTS.includes(value as ReasoningEffort);
+}
+
+async function promptLine(question: string, fallback?: string): Promise<string> {
+  const rl = createInterface({ input: stdin, output: stdout });
+  try {
+    const suffix = fallback ? " [" + fallback + "]" : "";
+    const value = (await rl.question(question + suffix + ": ")).trim();
+    return value || fallback || "";
+  } finally {
+    rl.close();
+  }
+}
+
+async function promptSecret(question: string): Promise<string> {
+  if (!stdin.isTTY || !stdout.isTTY) {
+    throw new Error("API key entry requires an interactive terminal. Do not pass secrets as command-line arguments or environment variables.");
+  }
+
+  stdout.write(question + ": ");
+  const wasRaw = Boolean(stdin.isRaw);
+  stdin.setRawMode(true);
+  stdin.resume();
+  let value = "";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onData = (chunk: Buffer) => {
+        for (const byte of chunk) {
+          if (byte === 3) {
+            cleanup();
+            reject(new Error("Credential entry cancelled."));
+            return;
+          }
+          if (byte === 13 || byte === 10) {
+            cleanup();
+            resolve();
+            return;
+          }
+          if (byte === 8 || byte === 127) {
+            value = value.slice(0, -1);
+            continue;
+          }
+          if (byte >= 32 && byte <= 126) value += String.fromCharCode(byte);
+        }
+      };
+      const cleanup = () => stdin.off("data", onData);
+      stdin.on("data", onData);
+    });
+  } finally {
+    stdin.setRawMode(wasRaw);
+    stdout.write("\n");
+  }
+
+  if (!value.trim()) throw new Error("API key cannot be empty.");
+  return value.trim();
+}
+
+function printHelp(): void {
+  stdout.write(`
+Codex 3P Automation
+
+Commands:
+  setup [options]          Configure a custom provider and optionally launch Codex
+  status                   Show active profile and config status (never prints secrets)
+  test [--tools]           Test Responses API; optionally test function calling
+  launch                   Launch Codex Desktop if installed and not already running
+  restore [--force]        Restore the exact config.toml captured before first apply
+  help                     Show this help
+
+Setup options:
+  --name <name>            Provider display name (default: OpenRouter)
+  --provider-id <id>       Provider ID suffix (default: openrouter)
+  --base-url <url>         API base URL (default: ${DEFAULT_BASE_URL})
+  --model <id>             Upstream model ID (default: ${DEFAULT_MODEL})
+  --reasoning <effort>     minimal|low|medium|high|xhigh (default: high)
+
+Examples:
+  npm start -- setup
+  npm start -- setup --name "Team Gateway" --provider-id team --base-url https://gateway.example/v1 --model vendor/model
+  npm start -- test --tools
+  npm start -- restore
+
+API keys are entered using a masked prompt and encrypted with Windows DPAPI.
+`);
+}
+
+async function setup(options: CliOptions): Promise<void> {
+  if (process.platform !== "win32") {
+    throw new Error("Setup currently requires Windows 10/11 because credential encryption uses Windows DPAPI.");
+  }
+
+  const name = await promptLine("Provider name", optionString(options, "name", "OpenRouter"));
+  const providerId = normalizeProviderId(optionString(options, "provider-id", "openrouter"));
+  const baseUrl = normalizeBaseUrl(await promptLine("API base URL", optionString(options, "base-url", DEFAULT_BASE_URL)));
+  const model = await promptLine("Model ID", optionString(options, "model", DEFAULT_MODEL));
+  if (!model || /\s/.test(model)) throw new Error("Model ID cannot be empty or contain whitespace.");
+
+  const effortInput = optionString(options, "reasoning", "high").toLowerCase();
+  if (!isReasoningEffort(effortInput)) {
+    throw new Error("Invalid reasoning effort. Choose: " + ALLOWED_EFFORTS.join(", "));
+  }
+
+  const apiKey = await promptSecret("Provider API key (input hidden)");
+  const profile: ProviderProfile = {
+    id: providerId,
+    name,
+    baseUrl,
+    model,
+    reasoningEffort: effortInput,
+    createdAt: new Date().toISOString()
+  };
+
+  stdout.write("\nTesting " + getResponsesEndpoint(baseUrl) + " ...\n");
+  const result = await testResponsesConnection(profile, apiKey);
+  if (!result.ok) {
+    throw new Error("Provider connection test failed: " + result.message + ". No Codex config was changed.");
+  }
+  stdout.write("Responses API: OK (" + result.message + ")\n");
+
+  await ensureAppDirectories();
+  await storeApiKey(profile.id, apiKey);
+  const helperPath = await writeTokenHelper(profile.id);
+
+  try {
+    const configPath = await applyCodexConfig(profile, helperPath);
+    stdout.write("\nProvider configured successfully.\n");
+    stdout.write("Provider : " + profile.name + " (" + profile.id + ")\n");
+    stdout.write("Model    : " + profile.model + "\n");
+    stdout.write("Protocol : OpenAI Responses API\n");
+    stdout.write("Config   : " + configPath + "\n");
+    stdout.write("Credential: Windows DPAPI (user scoped)\n");
+  } catch (error) {
+    await removeCredential(profile.id).catch(() => undefined);
+    throw error;
+  }
+
+  const launchAnswer = await promptLine("Launch Codex Desktop now? (y/N)", "N");
+  if (/^(y|yes)$/i.test(launchAnswer)) {
+    const launchResult = await launchCodexDesktop();
+    stdout.write(launchResult.message + "\n");
+  } else {
+    stdout.write("Close and reopen Codex Desktop to load the provider configuration. Start a new conversation.\n");
+  }
+}
+
+async function status(): Promise<void> {
+  const state = await getPersistedState();
+  if (!state) {
+    stdout.write("No provider profile is currently managed by Codex 3P Automation.\n");
+    stdout.write("Run npm start -- setup to configure one.\n");
+    return;
+  }
+
+  const hasCredential = await credentialExists(state.profile.id);
+  stdout.write("Codex 3P Automation status\n");
+  stdout.write("Provider : " + state.profile.name + " (" + state.profile.id + ")\n");
+  stdout.write("Endpoint : " + state.profile.baseUrl + "\n");
+  stdout.write("Model    : " + state.profile.model + "\n");
+  stdout.write("Protocol : OpenAI Responses API\n");
+  stdout.write("Reasoning: " + state.profile.reasoningEffort + "\n");
+  stdout.write("Credential: " + (hasCredential ? "present (encrypted)" : "MISSING") + "\n");
+  stdout.write("Applied  : " + state.lastAppliedAt + "\n");
+  stdout.write("Config   : " + getCodexConfigPath() + "\n");
+  if (!hasCredential) stdout.write("Run setup again to replace the missing credential.\n");
+}
+
+async function test(options: CliOptions): Promise<void> {
+  const state = await getPersistedState();
+  if (!state) throw new Error("No active provider profile. Run setup first.");
+  const apiKey = await readApiKey(state.profile.id);
+  const result = await testResponsesConnection(state.profile, apiKey);
+  stdout.write("Responses API: " + (result.ok ? "OK" : "FAILED") + "\n");
+  stdout.write("Endpoint: " + result.endpoint + "\n");
+  stdout.write("Model: " + result.model + "\n");
+  stdout.write("Result: " + result.message + "\n");
+  if (result.outputText) stdout.write("Output: " + result.outputText.replace(/\r?\n/g, " ").slice(0, 160) + "\n");
+
+  if (options.tools === true) {
+    const toolResult = await testFunctionCalling(state.profile, apiKey);
+    stdout.write("Function calling: " + (toolResult.ok ? "OK" : "FAILED") + "\n");
+    stdout.write(toolResult.message + "\n");
+    if (!toolResult.ok) process.exitCode = 2;
+  }
+  if (!result.ok) process.exitCode = 1;
+}
+
+async function restore(force: boolean): Promise<void> {
+  const state = await getPersistedState();
+  if (!state) {
+    stdout.write("No managed provider config to restore.\n");
+    return;
+  }
+  await restoreCodexConfig(force);
+  await removeCredential(state.profile.id);
+  stdout.write("Original Codex config restored. Managed provider credential and token helper removed.\n");
+}
+
+async function main(): Promise<void> {
+  const { command, options } = parseArgs(process.argv.slice(2));
+  switch (command) {
+    case "setup":
+      await setup(options);
+      break;
+    case "status":
+      await status();
+      break;
+    case "test":
+      await test(options);
+      break;
+    case "launch": {
+      const result = await launchCodexDesktop();
+      stdout.write(result.message + "\n");
+      if (!result.launched) process.exitCode = 1;
+      break;
+    }
+    case "restore":
+      await restore(options.force === true);
+      break;
+    case "help":
+    case "--help":
+    case "-h":
+      printHelp();
+      break;
+    default:
+      printHelp();
+      throw new Error("Unknown command: " + command);
+  }
+}
+
+main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : "Unknown error.";
+  process.stderr.write("Error: " + message + "\n");
+  process.exitCode = 1;
+});
