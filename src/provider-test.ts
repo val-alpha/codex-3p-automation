@@ -11,7 +11,8 @@ export function normalizeBaseUrl(value: string): string {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("Base URL must not contain credentials, query parameters, or a fragment.");
   }
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname))) {
+  const hostname = parsed.hostname.replace(/^\\[|\\]$/g, "");
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(hostname))) {
     throw new Error("Base URL must use HTTPS (HTTP is allowed only for localhost).");
   }
   return trimmed;
