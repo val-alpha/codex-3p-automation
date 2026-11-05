@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_MODEL_CONTEXT_WINDOW, loadProjectEnvironment, MODEL_ENV_VAR, parseTokenCount, resolveModelOption, resolveTokenCountOption } from "../src/environment.js";
+import { loadProjectEnvironment, MODEL_ENV_VAR, parseTokenCount, resolveModelOption, resolveTokenCountOption, validateCompactionSettings } from "../src/environment.js";
 
 const originalModel = process.env[MODEL_ENV_VAR];
 
@@ -64,26 +64,46 @@ describe("Codex context token settings", () => {
       { "context-window": "256k" },
       "context-window",
       { CODEX_MODEL_CONTEXT_WINDOW: "1m" },
-      "CODEX_MODEL_CONTEXT_WINDOW",
-      DEFAULT_MODEL_CONTEXT_WINDOW
+      "CODEX_MODEL_CONTEXT_WINDOW"
     )).toBe(256_000);
   });
 
-  it("uses environment values and falls back when they are absent", () => {
+  it("uses environment values and leaves unspecified settings unset for Codex metadata", () => {
     expect(resolveTokenCountOption(
       {},
       "context-window",
       { CODEX_MODEL_CONTEXT_WINDOW: "512k" },
-      "CODEX_MODEL_CONTEXT_WINDOW",
-      DEFAULT_MODEL_CONTEXT_WINDOW
+      "CODEX_MODEL_CONTEXT_WINDOW"
     )).toBe(512_000);
     expect(resolveTokenCountOption(
       {},
       "context-window",
       {},
+      "CODEX_MODEL_CONTEXT_WINDOW"
+    )).toBeUndefined();
+  });
+
+  it("uses the saved profile as fallback when no environment override is provided", () => {
+    expect(resolveTokenCountOption(
+      {},
+      "context-window",
+      {},
       "CODEX_MODEL_CONTEXT_WINDOW",
-      DEFAULT_MODEL_CONTEXT_WINDOW
-    )).toBe(1_000_000);
+      256_000
+    )).toBe(256_000);
+    expect(resolveTokenCountOption(
+      {},
+      "context-window",
+      { CODEX_MODEL_CONTEXT_WINDOW: "auto" },
+      "CODEX_MODEL_CONTEXT_WINDOW",
+      256_000
+    )).toBeUndefined();
+  });
+
+  it("rejects an auto-compact threshold at or above the known context window", () => {
+    expect(() => validateCompactionSettings(128_000, 128_000)).toThrow(/lower than/);
+    expect(() => validateCompactionSettings(128_000, 120_000)).not.toThrow();
+    expect(() => validateCompactionSettings(undefined, 200_000)).not.toThrow();
   });
 
   it("rejects zero, malformed, and unsafe token values", () => {

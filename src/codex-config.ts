@@ -126,6 +126,19 @@ export function buildProviderConfig(
   config.model = profile.model;
   config.model_reasoning_effort = profile.reasoningEffort;
 
+  // These are Codex root-level model settings, not provider capabilities.
+  // Omit "auto" values so Codex can use its own model/provider metadata.
+  if (profile.modelContextWindow !== undefined) {
+    config.model_context_window = profile.modelContextWindow;
+  } else {
+    delete config.model_context_window;
+  }
+  if (profile.modelAutoCompactTokenLimit !== undefined) {
+    config.model_auto_compact_token_limit = profile.modelAutoCompactTokenLimit;
+  } else {
+    delete config.model_auto_compact_token_limit;
+  }
+
   return TOML.stringify(config as never);
 }
 
@@ -235,6 +248,8 @@ export async function codexConfigUsesProfile(profile: ProviderProfile): Promise<
     const provider = providers ? asConfigRecord(providers[profile.id]) : null;
     return config.model_provider === profile.id &&
       config.model === profile.model &&
+      config.model_context_window === profile.modelContextWindow &&
+      config.model_auto_compact_token_limit === profile.modelAutoCompactTokenLimit &&
       provider?.base_url === getCodexProviderBaseUrl(profile);
   } catch {
     return false;

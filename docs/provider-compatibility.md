@@ -36,6 +36,15 @@ This is important for gateways that implement ordinary Responses requests but re
 
 Do not disable Codex's global `remote_compaction_v2` feature flag to work around this issue; that can select the legacy remote endpoint instead of the local fallback.
 
+The context window and automatic compaction threshold are separate root-level Codex settings. Configure them only when the upstream model's documented limits are known:
+
+```dotenv
+CODEX_MODEL_CONTEXT_WINDOW=256k
+CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT=210k
+```
+
+For unknown model limits, use `auto` (or leave the variables unset); this deliberately omits the values rather than guessing a context size. The CLI also accepts `--context-window` and `--auto-compact-token-limit`. The threshold must be lower than a configured context window. These settings cannot make a provider accept an unsupported compaction request; `remote_compaction = "unsupported"` remains the important compatibility fallback.
+
 After updating the project, run `npm start -- reapply` to refresh the saved Codex config without re-entering the API key, then restart Codex Desktop. Start a fresh conversation when testing: a thread already interrupted during compaction may remain in a failed state.
 
 ## Chat Completions bridge capability matrix

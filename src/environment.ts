@@ -7,7 +7,6 @@ export const UPSTREAM_API_ENV_VAR = "CODEX_UPSTREAM_API";
 export const PROXY_PORT_ENV_VAR = "CODEX_PROXY_PORT";
 export const MODEL_CONTEXT_WINDOW_ENV_VAR = "CODEX_MODEL_CONTEXT_WINDOW";
 export const MODEL_AUTO_COMPACT_TOKEN_LIMIT_ENV_VAR = "CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT";
-export const DEFAULT_MODEL_CONTEXT_WINDOW = 1_000_000;
 
 export function loadProjectEnvironment(cwd = process.cwd()): void {
   const envPath = resolve(cwd, ".env");
@@ -46,15 +45,12 @@ export function resolveProxyPort(value: string | undefined): number {
   return port;
 }
 
-/**
- * Parses token counts such as "1000000", "1m", "900k", or "1.5m".
- * "auto" leaves the setting unset so Codex can use its model/provider defaults.
- */
+/** Parses positive token counts such as "1000000", "1m", "900k", or "1.5m". */
 export function parseTokenCount(value: string, settingName: string): number | undefined {
   const normalized = value.trim().toLowerCase();
   if (normalized === "auto") return undefined;
 
-  const match = /^(\\d+(?:\\.\\d+)?)([km]?)$/.exec(normalized);
+  const match = /^(\d+(?:\.\d+)?)([km]?)$/.exec(normalized);
   if (!match) {
     throw new Error(settingName + " must be a positive token count (for example 1000000, 1m, 900k) or 'auto'.");
   }
@@ -73,7 +69,7 @@ export function resolveTokenCountOption(
   optionName: string,
   environment: NodeJS.ProcessEnv,
   environmentName: string,
-  fallback: number | undefined
+  fallback?: number
 ): number | undefined {
   const cliValue = options[optionName];
   if (cliValue !== undefined) {
@@ -88,4 +84,19 @@ export function resolveTokenCountOption(
     return parseTokenCount(environmentValue, environmentName);
   }
   return fallback;
+}
+
+export function validateCompactionSettings(
+  contextWindow: number | undefined,
+  autoCompactTokenLimit: number | undefined
+): void {
+  if (
+    contextWindow !== undefined &&
+    autoCompactTokenLimit !== undefined &&
+    autoCompactTokenLimit >= contextWindow
+  ) {
+    throw new Error(
+      "Auto-compact threshold must be lower than the model context window. Leave it as 'auto' or choose a smaller value."
+    );
+  }
 }

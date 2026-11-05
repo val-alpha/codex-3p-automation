@@ -71,3 +71,11 @@ TOML comments and whitespace are not preserved when the file is parsed and reser
 - The bridge does not guarantee parity for every Responses API feature or every Codex Desktop build. Live model/provider testing and a Codex Desktop end-to-end smoke test are still required.
 - Codex Desktop model-picker presentation remains owned by Codex. This project does not patch its binaries or internal app data.
 
+
+## Context window and automatic compaction configuration
+
+The CLI resolves `--context-window` / `--auto-compact-token-limit` before the corresponding `CODEX_MODEL_CONTEXT_WINDOW` / `CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT` environment values. Token counts accept plain integers and `k`/`m` suffixes. `auto` (and an unset variable) means the setting is omitted from the generated config so Codex can use model/provider metadata; the tool does not assume a universal 1,000,000-token context window.
+
+When explicitly configured, `model_context_window` and `model_auto_compact_token_limit` are written as numeric **top-level** Codex settings. They are not provider-table capabilities. If both values are set, the threshold must be lower than the context window. The Codex runtime remains responsible for applying its effective-window/clamping behavior.
+
+The saved profile stores both values. `status` displays them, `reapply` retains saved values unless the matching environment variable is explicitly set (including `auto` to clear a value), and the config consistency check detects drift. This lets users adjust compaction settings and reapply without entering the API key again. Invalid values fail before provider credentials or Codex config are changed.
