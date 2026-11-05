@@ -121,16 +121,60 @@ function buildProbeBody(
 
 function safeErrorText(value: string): string {
   return value
-    .replace(/Bearer\s+[^\s"']+/gi, "Bearer [REDACTED]")
+    .replace(/Bearer\s+[^ \t\r\n"'`]+/gi, "Bearer [REDACTED]")
     .replace(/sk-(?:or-v1|proj|live|test)-?[A-Za-z0-9_-]+/gi, "[API KEY REDACTED]")
+    .replace(/((?:api[_-]?key|access[_-]?token|authorization)\s*["']?\s*[:=]\s*["']?)[^,\s"'` }]+/gi, "$1[REDACTED]")
     .slice(0, 1200);
 }
 
+function summarizeErrorRecord(error: Record<string, unknown>): string {
+  const fields = ["message", "type", "code", "param"];
+  return fields.flatMap((field) => {
+    const value = error[field];
+    return typeof value === "string" || typeof value === "number"
+      ? [field + "=" + String(value)]
+      : [];
+  }).join("; ");
+}
+
 function providerError(payload: Record<string, unknown>): string | null {
-  const error = asRecord(payload.error);
-  if (!error) return null;
-  const message = typeof error.message === "string" ? error.message : JSON.stringify(error);
-  return safeErrorText(message);
+  const errorValue = payload.error;
+  const error = asRecord(errorValue);
+  if (!error) {
+    return typeof errorValue === "string" ? safeErrorText(errorValue) : null;
+  }
+
+  const details: string[] = [];
+  const summary = summarizeErrorRecord(error);
+  if (summary) details.push(summary);
+
+  const metadata = asRecord(error.metadata);
+  if (typeof metadata?.provider_name === "string") {
+    details.push("provider=" + metadata.provider_name);
+  }
+
+  // OpenRouter wraps upstream failures. Preserve the upstream reason instead of
+  // collapsing every HTTP 400 into the unhelpful "Provider returned error".
+  const rawUpstream = metadata?.raw ?? metadata?.upstream_error ?? metadata?.details ?? error.raw;
+  if (typeof rawUpstream === "string") {
+    try {
+      const parsed = asRecord(JSON.parse(rawUpstream));
+      const nestedError = parsed ? (asRecord(parsed.error) || parsed) : null;
+      const nestedSummary = nestedError ? summarizeErrorRecord(nestedError) : "";
+      details.push(nestedSummary || rawUpstream);
+    } catch {
+      details.push(rawUpstream);
+    }
+  } else {
+    const nestedUpstream = asRecord(rawUpstream);
+    if (nestedUpstream) {
+      const nestedError = asRecord(nestedUpstream.error) || nestedUpstream;
+      const nestedSummary = summarizeErrorRecord(nestedError);
+      if (nestedSummary) details.push(nestedSummary);
+    }
+  }
+
+  return safeErrorText(details.filter(Boolean).join("; ") || JSON.stringify(error));
 }
 
 async function postResponses(
@@ -224,11 +268,13 @@ export async function testFunctionCalling(
     const result = await postResponses(profile, apiKey, {
       ...buildProbeBody(
         profile,
-        "Call the codex_3p_automation_probe function with ok set to true. Do not answer in text.",
+        'Call the codex_3p_automation_probe function with the JSON argument {"ok":true}. Do not answer in text.',
         256,
         false
       ),
-      tool_choice: { type: "function", name: functionName },
+      // There is exactly one tool in this probe. "required" avoids provider-
+      // specific forced-function encodings while still testing a real tool call.
+      tool_choice: "required",
       tools: [
         {
           type: "function",
@@ -239,20 +285,38 @@ export async function testFunctionCalling(
             properties: { ok: { type: "boolean" } },
             required: ["ok"],
             additionalProperties: false
-          },
-          strict: true
+          }
         }
       ]
     });
 
-    const found = getOutputItems(result.payload).some((item) => {
-      const candidate = asRecord(item);
-      return candidate?.type === "function_call" && candidate.name === functionName &&
-        typeof candidate.arguments === "string";
-    });
-    return found
-      ? { ok: true, message: "The model returned a Responses API function_call item." }
-      : { ok: false, message: "The request succeeded, but no matching function_call item was returned. Tool calling may not be supported by this model/provider." };
+    const call = getOutputItems(result.payload).map(asRecord).find((candidate) =>
+      candidate?.type === "function_call" && candidate.name === functionName
+    );
+    if (!call || typeof call.arguments !== "string") {
+      return {
+        ok: false,
+        message: "The request succeeded, but no matching Responses API function_call item was returned. " +
+          responseShape(result.payload) +
+          " Tool calling may be unsupported or ignored by this model/provider."
+      };
+    }
+
+    let argumentsValue: unknown;
+    try {
+      argumentsValue = JSON.parse(call.arguments);
+    } catch {
+      return { ok: false, message: "The model returned the expected function_call item, but its arguments were not valid JSON." };
+    }
+    const argumentsRecord = asRecord(argumentsValue);
+    if (argumentsRecord?.ok !== true) {
+      return { ok: false, message: "The model returned the expected function_call item, but its arguments did not contain ok=true." };
+    }
+
+    return {
+      ok: true,
+      message: "The model returned a valid Responses API function_call item with JSON arguments."
+    };
   } catch (error) {
     return {
       ok: false,
