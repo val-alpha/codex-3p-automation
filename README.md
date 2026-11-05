@@ -16,7 +16,7 @@ The API key is never written to `config.toml`, source control, command-line argu
 ## Requirements
 
 - Windows 10/11
-- Node.js 22 or newer
+- Node.js 22.12 or newer
 - Codex Desktop installed
 - An API key for a provider that implements the OpenAI Responses API
 - Network access to the provider endpoint
