@@ -222,7 +222,8 @@ function printHelp(): void {
     "  setup [options]          Configure a custom provider and optionally launch Codex",
     "  status                   Show active profile and local bridge status",
     "  test [--tools]           Test the configured upstream API; --tools repeats function calling",
-    "  reapply                   Reapply the saved Codex provider config without re-entering the API key",
+    "  reapply [--accept-config-drift] Reapply saved provider settings without re-entering the API key",
+    "    --accept-config-drift     Back up config.toml and accept edits before reapplying managed settings",
     "  launch                   Start the local bridge if needed, then launch Codex Desktop",
     "  proxy-stop               Stop the managed local compatibility bridge",
     "  restore [--force]        Restore the exact config.toml captured before first apply",
@@ -500,7 +501,7 @@ async function restore(force: boolean): Promise<void> {
   stdout.write("Original Codex config restored. Managed provider credential, token helper, and local proxy stopped.\n");
 }
 
-async function reapplyConfig(): Promise<void> {
+async function reapplyConfig(acceptConfigDrift: boolean): Promise<void> {
   const state = await getPersistedState();
   if (!state) {
     throw new Error("No saved provider profile. Run npm start -- setup first.");
@@ -532,9 +533,12 @@ async function reapplyConfig(): Promise<void> {
   // Keep the existing DPAPI-encrypted credential; only refresh the helper/config.
   const helperPath = await writeTokenHelper(profile.id);
   await ensureCompatibilityProxy(profile);
-  const configPath = await applyCodexConfig(profile, helperPath);
+  const configPath = await applyCodexConfig(profile, helperPath, acceptConfigDrift);
 
   stdout.write("Saved Codex provider configuration reapplied.\n");
+  if (acceptConfigDrift) {
+    stdout.write("Config drift accepted: current config.toml was backed up before managed provider settings were reapplied.\n");
+  }
   stdout.write("Config      : " + configPath + "\n");
   stdout.write("Compaction  : " + (isChatMode(profile) ? "remote proxy-managed V2" : "Codex local summarization fallback") + "\n");
   stdout.write("Context win.: " + (profile.modelContextWindow ?? "Codex/model default (auto)") + "\n");
@@ -587,7 +591,7 @@ async function main(): Promise<void> {
       await test(options);
       break;
     case "reapply":
-      await reapplyConfig();
+      await reapplyConfig(options["accept-config-drift"] === true);
       break;
     case "launch": {
       const state = await getPersistedState();

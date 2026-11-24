@@ -142,7 +142,11 @@ export function buildProviderConfig(
   return TOML.stringify(config as never);
 }
 
-export async function applyCodexConfig(profile: ProviderProfile, helperPath: string): Promise<string> {
+export async function applyCodexConfig(
+  profile: ProviderProfile,
+  helperPath: string,
+  acceptConfigDrift = false
+): Promise<string> {
   const configPath = getCodexConfigPath();
   await mkdir(path.dirname(configPath), { recursive: true });
   await mkdir(getBackupsDir(), { recursive: true });
@@ -158,9 +162,9 @@ export async function applyCodexConfig(profile: ProviderProfile, helperPath: str
   }
 
   const existingState = await readState();
-  if (existingState && sha256(currentText) !== existingState.appliedConfigSha256) {
+  if (existingState && sha256(currentText) !== existingState.appliedConfigSha256 && !acceptConfigDrift) {
     throw new Error(
-      "Codex config.toml changed outside Codex 3P Automation since the last apply. Back up/review the change, then restore or resolve the conflict before applying again."
+      "Codex config.toml changed outside Codex 3P Automation since the last apply. Review the file, then run npm start -- reapply --accept-config-drift to back it up and reapply managed provider settings while preserving unrelated settings."
     );
   }
 
