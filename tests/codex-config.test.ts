@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -121,6 +121,7 @@ describe("Codex custom provider config", () => {
       process.env.LOCALAPPDATA = join(temp, "local");
 
       const configPath = getCodexConfigPath();
+      await mkdir(join(temp, "codex"), { recursive: true });
       const originalText = 'approval_policy = "on-request"\n';
       await writeFile(configPath, originalText, "utf8");
 
