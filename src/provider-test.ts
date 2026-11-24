@@ -112,7 +112,7 @@ function buildProbeBody(
     input,
     max_output_tokens: maxOutputTokens,
     // Compatibility checks should test the transport, not spend the entire small
-    // probe budget on hidden thinking. OpenRouter counts reasoning against this cap.
+    // probe budget on hidden thinking. Some providers count reasoning against this cap.
     reasoning: { effort: "minimal" },
     store: false,
     stream
@@ -162,7 +162,7 @@ function providerError(payload: Record<string, unknown>): string | null {
     details.push("error_type=" + payload.error_type);
   }
 
-  // OpenRouter wraps upstream failures. Preserve the upstream reason instead of
+  // Some gateways wrap upstream failures. Preserve the upstream reason instead of
   // collapsing every HTTP 400 into the unhelpful "Provider returned error".
   const rawUpstream = metadata?.raw ?? metadata?.upstream_error ?? metadata?.details ?? error.raw;
   if (typeof rawUpstream === "string") {

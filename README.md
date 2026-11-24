@@ -1,6 +1,6 @@
 # Codex 3P Automation
 
-A Windows-first provider manager for OpenAI Codex Desktop. It supports providers that implement the OpenAI Responses API directly, plus a local compatibility bridge for providers that expose only Chat Completions (including OpenRouter models such as Crouton Alpha).
+A Windows-first provider manager for OpenAI Codex Desktop. It supports providers that implement the OpenAI Responses API directly, plus a local compatibility bridge for OpenAI-compatible Chat Completions gateways such as a local 9Router instance.
 
 ## What it does
 
@@ -44,7 +44,7 @@ npm start
 
 On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
-The setup wizard defaults to OpenRouter and `https://openrouter.ai/api/v1`; it does not hard-code a model ID. Set `CODEX_MODEL` in a project `.env` file or pass `--model` during setup. Choose the upstream protocol with `CODEX_UPSTREAM_API=responses` or `CODEX_UPSTREAM_API=chat-completions`. An explicit `--model` or `--upstream-api` value overrides the matching environment setting. If no model is configured, the wizard asks for one.
+The setup wizard defaults to **9Router** at `http://localhost:20128/v1` and selects `chat-completions`. It does not hard-code a model ID: copy an exact model ID from the local 9Router dashboard or `GET http://localhost:20128/v1/models`, then set `CODEX_MODEL` in `.env` or pass `--model` during setup. The 9Router API key comes from its local dashboard. Choose `CODEX_UPSTREAM_API=responses` only when intentionally using a provider that implements the Responses API directly. An explicit `--model` or `--upstream-api` value overrides the matching environment setting. If no model is configured, the wizard asks for one.
 
 For `responses`, the app tests `POST /responses` directly. For `chat-completions`, it tests `POST /chat/completions` (text, SSE, and function calling), then configures Codex to use a local bridge at `http://127.0.0.1:8765/v1`. The bridge translates Codex Responses requests and responses to/from Chat Completions. The API key is still entered via a masked prompt, encrypted with Windows DPAPI, and supplied to the local bridge through Codex's command-backed auth helper. The bridge binds only to loopback and forwards the Authorization token to the upstream provider.
 
@@ -85,7 +85,8 @@ notepad .env
 Set the model and upstream protocol you want to use:
 
 ```dotenv
-CODEX_MODEL=stealth/crouton-alpha
+# Set this to an exact model ID shown by your local 9Router instance.
+CODEX_MODEL=
 CODEX_UPSTREAM_API=chat-completions
 CODEX_PROXY_PORT=8765
 CODEX_MODEL_CONTEXT_WINDOW=auto
@@ -95,10 +96,10 @@ CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT=auto
 Then run setup:
 
 ```powershell
-npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --reasoning high
+npm start -- setup --name "9Router" --provider-id 9router --base-url "http://localhost:20128/v1" --upstream-api chat-completions --reasoning high
 ```
 
-The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
+The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. For 9Router, use the gateway API key shown in its local dashboard, not an upstream provider key. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
 
 To use a provider that implements Responses directly, set `CODEX_UPSTREAM_API=responses`. To use a Chat Completions-only model, set `CODEX_UPSTREAM_API=chat-completions`.
 

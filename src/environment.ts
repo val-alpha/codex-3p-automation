@@ -29,7 +29,7 @@ export function resolveModelOption(
 export function resolveUpstreamApi(
   value: string | undefined
 ): UpstreamApi {
-  const normalized = value?.trim().toLowerCase() || "responses";
+  const normalized = value?.trim().toLowerCase() || "chat-completions";
   if (normalized === "responses" || normalized === "chat-completions") {
     return normalized;
   }
