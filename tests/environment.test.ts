@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadProjectEnvironment, MODEL_ENV_VAR, parseTokenCount, resolveModelOption, resolveTokenCountOption, validateCompactionSettings } from "../src/environment.js";
+import { loadProjectEnvironment, MODEL_ENV_VAR, parseTokenCount, resolveModelOption, resolveTokenCountOption, resolveUpstreamApi, validateCompactionSettings } from "../src/environment.js";
 
 const originalModel = process.env[MODEL_ENV_VAR];
 
@@ -15,6 +15,10 @@ afterEach(() => {
 });
 
 describe("model environment configuration", () => {
+  it("defaults the 9Router setup to Chat Completions while allowing an explicit Responses override", () => {
+    expect(resolveUpstreamApi(undefined)).toBe("chat-completions");
+    expect(resolveUpstreamApi("responses")).toBe("responses");
+  });
   it("prefers an explicit CLI model over CODEX_MODEL", () => {
     expect(resolveModelOption({ model: "provider/model-from-cli" }, {
       CODEX_MODEL: "provider/model-from-env"

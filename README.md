@@ -1,6 +1,6 @@
 # Codex 3P Automation
 
-A Windows-first provider manager for OpenAI Codex Desktop. It supports providers that implement the OpenAI Responses API directly, plus a local compatibility bridge for providers that expose only Chat Completions (including OpenRouter models such as Crouton Alpha).
+A Windows-first provider manager for OpenAI Codex Desktop. It supports providers that implement the OpenAI Responses API directly, plus a local compatibility bridge for OpenAI-compatible Chat Completions gateways such as a local 9Router instance.
 
 ## What it does
 
@@ -9,7 +9,7 @@ A Windows-first provider manager for OpenAI Codex Desktop. It supports providers
 - Uses Codex's supported command-backed provider authentication (`model_providers.<id>.auth.command`) to supply a Bearer token at runtime.
 - Tests the selected upstream protocol (Responses or Chat Completions) before changing Codex configuration.
 - Starts a loopback-only Responses-to-Chat-Completions bridge when the selected upstream only exposes Chat Completions.
-- Translates text and image input, function tools (including Codex namespace-wrapped functions), tool-call results, non-streaming output, SSE text/tool-call streaming, and in-memory `previous_response_id` conversation context.
+- Translates text and image input, function tools (including Codex namespace-wrapped functions), tool-call results, non-streaming output, SSE text/tool-call streaming, and in-memory `previous_response_id` conversation context, plus proxy-managed V2 remote compaction.
 - Creates a byte-for-byte baseline backup and supports guarded restore.
 - Launches the installed Codex Desktop app when it can be discovered.
 
@@ -20,7 +20,7 @@ The API key is never written to `config.toml`, source control, command-line argu
 | Upstream API | How Codex connects | Supported through this project |
 |---|---|---|
 | OpenAI Responses API | Codex connects directly to the configured provider | The provider's own Responses implementation determines feature support |
-| OpenAI Chat Completions API | Codex connects to the local Responses bridge | Text, image input, function tools, namespace-wrapped function tools, function calls/results, JSON output formats, streaming, and in-memory conversation continuation |
+| OpenAI Chat Completions API | Codex connects to the local Responses bridge | Text, image input, function tools, namespace-wrapped function tools, function calls/results, JSON output formats, streaming, conversation continuation, and experimental proxy-managed V2 remote compaction |
 
 A provider being described as "OpenAI-compatible" is not sufficient by itself. The API shape must match the selected upstream protocol. In Chat Completions mode the local bridge makes the provider look like a Responses endpoint to Codex; it does not make every Responses-only feature available upstream.
 
@@ -44,11 +44,19 @@ npm start
 
 On first run, `npm start` opens the setup wizard. After a provider is configured, running `npm start` again validates the saved profile and launches Codex Desktop. Use `npm start -- setup` to change provider settings.
 
-The setup wizard defaults to OpenRouter and `https://openrouter.ai/api/v1`; it does not hard-code a model ID. Set `CODEX_MODEL` in a project `.env` file or pass `--model` during setup. Choose the upstream protocol with `CODEX_UPSTREAM_API=responses` or `CODEX_UPSTREAM_API=chat-completions`. An explicit `--model` or `--upstream-api` value overrides the matching environment setting. If no model is configured, the wizard asks for one.
+The setup wizard defaults to **9Router** at `http://localhost:20128/v1` and selects `chat-completions`. It does not hard-code a model ID: copy an exact model ID from the local 9Router dashboard or `GET http://localhost:20128/v1/models`, then set `CODEX_MODEL` in `.env` or pass `--model` during setup. The 9Router API key comes from its local dashboard. Choose `CODEX_UPSTREAM_API=responses` only when intentionally using a provider that implements the Responses API directly. An explicit `--model` or `--upstream-api` value overrides the matching environment setting. If no model is configured, the wizard asks for one.
 
 For `responses`, the app tests `POST /responses` directly. For `chat-completions`, it tests `POST /chat/completions` (text, SSE, and function calling), then configures Codex to use a local bridge at `http://127.0.0.1:8765/v1`. The bridge translates Codex Responses requests and responses to/from Chat Completions. The API key is still entered via a masked prompt, encrypted with Windows DPAPI, and supplied to the local bridge through Codex's command-backed auth helper. The bridge binds only to loopback and forwards the Authorization token to the upstream provider.
 
 The Chat Completions bridge preserves text, image input, function tool definitions, namespace-wrapped function tools, function calls/results, streaming (including streamed tool calls), JSON/JSON-schema output formats, and in-memory `previous_response_id` context while the bridge process stays running. Codex namespace tools are flattened into provider-compatible function names for the upstream request and mapped back to their original namespace/name when the response returns. Freeform/custom tools inside a namespace and hosted Responses tools such as web search, file search, code interpreter, and computer use are not translated. It degrades Responses forced/required tool selection to Chat Completions `auto` because some model routes only support `auto`. This is a compatibility layer, not a guarantee that every Responses API feature is available on every Chat Completions model.
+### Proxy-managed remote compaction (Chat Completions mode)
+
+For Chat Completions profiles, the generated Codex provider advertises `capabilities.remote_compaction = "v2"`. The local bridge handles the final `compaction_trigger` input item, sends the conversation to the configured upstream model with a dedicated state-compaction prompt, and returns a Responses `compaction` output item. The item's `encrypted_content` is a proxy-owned AES-256-GCM envelope containing the compacted message state; it is not fabricated OpenAI ciphertext. The encryption key is stored under the application's data directory and protected with Windows DPAPI (with restrictive file permissions on platforms without DPAPI), so compaction items can survive a proxy restart. When Codex sends that item back on a later request, the proxy decrypts it and restores the compacted context before forwarding the new turn.
+
+The compaction summary prompt asks the model to preserve the user's goal, system/developer constraints, technical decisions, exact identifiers and paths, tool results, test outcomes, errors, and unfinished work. The proxy keeps system/developer messages separately and stores the compacted state under the proxy's existing in-memory conversation store. Streaming compaction requests receive a Responses SSE lifecycle as well.
+
+**Important compatibility boundary:** this implementation has automated proxy-level tests for trigger handling, encrypted-state round trips, and SSE framing, but it has not yet been smoke-tested against Codex Desktop's real V2 compaction trigger/round-trip behavior. Treat it as experimental until that live test passes. The conversation store for ordinary `previous_response_id` continuation is process-local and is cleared on restart; compacted state can be restored from the encrypted compaction item because its key is persisted locally. Keep the managed proxy running for uninterrupted ordinary continuation. Direct Responses profiles continue to advertise `remote_compaction = "unsupported"` and use Codex's local summarization path.
+
 ## Commands
 
 ```powershell
@@ -77,7 +85,8 @@ notepad .env
 Set the model and upstream protocol you want to use:
 
 ```dotenv
-CODEX_MODEL=stealth/crouton-alpha
+# Set this to an exact model ID shown by your local 9Router instance.
+CODEX_MODEL=
 CODEX_UPSTREAM_API=chat-completions
 CODEX_PROXY_PORT=8765
 CODEX_MODEL_CONTEXT_WINDOW=auto
@@ -87,10 +96,10 @@ CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT=auto
 Then run setup:
 
 ```powershell
-npm start -- setup --name "OpenRouter" --provider-id openrouter --base-url "https://openrouter.ai/api/v1" --reasoning high
+npm start -- setup --name "9Router" --provider-id 9router --base-url "http://localhost:20128/v1" --upstream-api chat-completions --reasoning high
 ```
 
-The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
+The wizard uses `CODEX_MODEL` and `CODEX_UPSTREAM_API` as prompt defaults. You can also pass `--model <id>` or `--upstream-api <mode>` explicitly. `.env` is local-only and ignored by Git; do not put API keys in it. For 9Router, use the gateway API key shown in its local dashboard, not an upstream provider key. The provider API key is always entered through the hidden prompt. The setup probes use the selected model and selected API mode; they do not silently switch to a paid default.
 
 To use a provider that implements Responses directly, set `CODEX_UPSTREAM_API=responses`. To use a Chat Completions-only model, set `CODEX_UPSTREAM_API=chat-completions`.
 

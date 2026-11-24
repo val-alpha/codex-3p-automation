@@ -1,6 +1,10 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import TOML from "@iarna/toml";
-import { buildProviderConfig } from "../src/codex-config.js";
+import { applyCodexConfig, buildProviderConfig } from "../src/codex-config.js";
+import { getBackupsDir, getCodexConfigPath, getStatePath } from "../src/paths.js";
 import type { ProviderProfile } from "../src/types.js";
 
 const profile: ProviderProfile = {
@@ -61,7 +65,7 @@ describe("Codex custom provider config", () => {
     const output = buildProviderConfig("", chatProfile, "C:\\helper.ps1");
     const parsed = TOML.parse(output) as Record<string, any>;
     expect(parsed.model_providers[chatProfile.id].wire_api).toBe("responses");
-    expect(parsed.model_providers[chatProfile.id].capabilities.remote_compaction).toBe("unsupported");
+    expect(parsed.model_providers[chatProfile.id].capabilities.remote_compaction).toBe("v2");
     expect(parsed.model_providers[chatProfile.id].base_url).toBe("http://127.0.0.1:9876/v1");
     expect(parsed.model).toBe(chatProfile.model);
   });
@@ -107,4 +111,57 @@ describe("Codex custom provider config", () => {
 
     expect(() => buildProviderConfig(original, profile, "C:\\helper.ps1")).toThrow(/already exists/);
   });
+  it("requires explicit drift acceptance, backs up edits, and reapplies only managed settings", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "codex-3p-reapply-"));
+    const previousCodexHome = process.env.CODEX_HOME;
+    const previousLocalAppData = process.env.LOCALAPPDATA;
+
+    try {
+      process.env.CODEX_HOME = join(temp, "codex");
+      process.env.LOCALAPPDATA = join(temp, "local");
+
+      const configPath = getCodexConfigPath();
+      await mkdir(join(temp, "codex"), { recursive: true });
+      const originalText = 'approval_policy = "on-request"\n';
+      await writeFile(configPath, originalText, "utf8");
+
+      await applyCodexConfig(profile, "C:\\helper.ps1");
+      const originalState = JSON.parse(await readFile(getStatePath(), "utf8")) as Record<string, unknown>;
+
+      const currentText = await readFile(configPath, "utf8");
+      const editedConfig = TOML.parse(currentText) as Record<string, any>;
+      editedConfig.model = "gpt-5.6-sol";
+      editedConfig.model_reasoning_effort = "low";
+      const driftedText = TOML.stringify(editedConfig as never);
+      await writeFile(configPath, driftedText, "utf8");
+
+      await expect(applyCodexConfig(profile, "C:\\helper.ps1")).rejects.toThrow(/reapply --accept-config-drift/);
+      await expect(readFile(configPath, "utf8")).resolves.toBe(driftedText);
+
+      await applyCodexConfig(profile, "C:\\helper.ps1", true);
+
+      const finalConfig = TOML.parse(await readFile(configPath, "utf8")) as Record<string, any>;
+      expect(finalConfig.model).toBe(profile.model);
+      expect(finalConfig.model_provider).toBe(profile.id);
+      expect(finalConfig.model_reasoning_effort).toBe(profile.reasoningEffort);
+      expect(finalConfig.approval_policy).toBe("on-request");
+
+      const nextState = JSON.parse(await readFile(getStatePath(), "utf8")) as Record<string, unknown>;
+      expect(nextState.originalConfigBase64).toBe(originalState.originalConfigBase64);
+
+      const backups = await readdir(getBackupsDir());
+      const timestampedBackups = backups.filter((name) => name.startsWith("config-before-apply-") && name.endsWith(".toml"));
+      const backupContents = await Promise.all(timestampedBackups.map((name) =>
+        readFile(join(getBackupsDir(), name), "utf8")
+      ));
+      expect(backupContents).toContain(driftedText);
+    } finally {
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previousCodexHome;
+      if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = previousLocalAppData;
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
 });

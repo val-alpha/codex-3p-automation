@@ -7,7 +7,7 @@
 3. A PowerShell token helper decrypts the key for the current Windows user when Codex calls `auth.command`.
 4. In Responses mode, the app probes the upstream Responses API for inference, SSE and function calling, then points Codex directly at the upstream API.
 5. In Chat Completions mode, the app probes `/chat/completions` for inference, SSE and tool calls, then points Codex at `http://127.0.0.1:<CODEX_PROXY_PORT>/v1`. The detached local bridge receives Codex Responses requests, translates messages, output controls and function tools to Chat Completions, forwards the Bearer token supplied by the auth helper, and converts ordinary and streamed text/tool calls back to Responses output items and events. Namespace-wrapped Codex functions are flattened to provider-compatible function names on the upstream request and restored to their original `namespace` and `name` on the response.
-6. The bridge keeps a bounded, in-memory mapping of generated `response.id` values to Chat message history so subsequent `previous_response_id` requests can continue tool and conversation turns. This state is lost when the bridge stops.
+6. The bridge keeps a bounded, in-memory mapping of generated `response.id` values to Chat message history. For Chat Completions profiles it also handles V2 `compaction_trigger` items, summarizes the accumulated context through the configured model, and returns a proxy-owned encrypted `compaction` item. The next request returns that opaque item; the bridge decrypts it and resumes from the compacted message state. Both stores are process-local and are lost when the bridge stops.
 7. The config manager merges the provider into `CODEX_HOME/config.toml`, sets the selected model as default, and records a baseline backup and restore state. Codex Desktop starts after the bridge is healthy.
 
 ## Config normalization on Windows
@@ -24,24 +24,22 @@ The generated provider uses:
 - `auth.command` is used without `env_key`, `experimental_bearer_token`, or `requires_openai_auth` (these auth mechanisms must not be combined)
 - `supports_websockets = false`
 - `supports_standalone_web_search = false`
-- `capabilities.remote_compaction = "unsupported"` so Codex uses its built-in local summarization flow instead of sending a provider-specific remote compaction request.
+- `capabilities.remote_compaction = "v2"` for Chat Completions profiles, because the local bridge implements the V2 trigger / compaction-item round trip; direct Responses profiles remain `"unsupported"` unless their upstream is independently verified.
 
 Codex's current schema defines `auth.command`, `args`, `timeout_ms`, `refresh_interval_ms`, and `cwd`. The helper is invoked directly by Codex; the API key is not stored in TOML.
 
 ## Auto-compaction for third-party providers
 
-The generated custom provider explicitly sets:
+The generated provider selects its compaction capability by transport:
 
-```toml
-[model_providers.<provider-id>.capabilities]
-remote_compaction = "unsupported"
-```
+- Chat Completions profiles advertise `remote_compaction = "v2"`. Codex sends a final `compaction_trigger` item to the local Responses bridge. The bridge compacts the full available Chat message history by calling the configured upstream Chat Completions model with a dedicated summarization prompt, then returns a Responses `compaction` output item.
+- Direct Responses profiles advertise `remote_compaction = "unsupported"`. Codex uses its built-in local summarization flow and does not send the V2 trigger to an unverified third-party endpoint.
 
-Despite the enum name, this does **not** disable automatic or manual compaction. It tells Codex that the upstream provider does not implement Codex's remote compaction protocol. Codex therefore uses its built-in summarization path: it sends a normal model request containing the compaction prompt, then installs the resulting summary into the conversation history. In Chat Completions mode, that ordinary Responses request continues through the local compatibility bridge; in direct Responses mode, it goes to the configured provider.
+The proxy-owned `encrypted_content` uses AES-256-GCM with a random 256-bit key persisted in the application data directory. On Windows the key is protected with current-user DPAPI; on other platforms the file is written with mode `0600`. The envelope contains compressed JSON message state. It is an opaque private envelope created by this proxy, **not** a fabricated OpenAI ciphertext or an implementation of the official `/responses/compact` endpoint. Codex must echo the item back to the same running proxy; the bridge authenticates and decrypts it before restoring context. The summary prompt instructs the model to preserve goals, constraints, decisions, exact paths/identifiers, tool results, test status, errors, and incomplete work. System/developer messages are also retained separately.
 
-This avoids sending a `compaction_trigger` item to third-party endpoints that accept ordinary Responses requests but do not implement Codex remote compaction V2. It also avoids relying on the legacy `/responses/compact` endpoint. The model still needs to accept normal generation requests, and compaction uses the configured model/provider's ordinary token limits and billing.
+Automated tests cover trigger validation, encryption/authentication, JSON round trips, resumed context, and the streaming response lifecycle. They do not prove that every Codex Desktop build accepts and echoes proxy-owned `encrypted_content`; a live Codex Desktop end-to-end test remains a release gate. The persisted key allows compaction items to be restored after a bridge restart. The bounded `previous_response_id` history remains process-local and is cleared on restart.
 
-Do not set the global `remote_compaction_v2` feature flag to false as a workaround: that selects the legacy remote-compaction path rather than Codex's supported local fallback. Use `npm start -- reapply` to regenerate the managed provider block from the saved profile without re-entering the API key; the command retains the existing encrypted credential and refuses to overwrite external config edits.
+Do not set the global `remote_compaction_v2` feature flag to false as a workaround without understanding the Codex build's fallback behavior. Use `npm start -- reapply` to regenerate the managed provider block from the saved profile without re-entering the API key.
 
 ## Reasoning and token budgets
 

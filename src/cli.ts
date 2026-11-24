@@ -21,7 +21,10 @@ import { testChatCompletionsConnection, testChatCompletionsFunctionCalling, test
 import { serveCompatibilityProxy } from "./compatibility-proxy.js";
 import type { CliOptions, ProviderProfile, ReasoningEffort } from "./types.js";
 
-const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+const DEFAULT_PROVIDER_NAME = "9Router";
+const DEFAULT_PROVIDER_ID = "9router";
+const DEFAULT_BASE_URL = "http://localhost:20128/v1";
+const DEFAULT_UPSTREAM_API = "chat-completions";
 const ALLOWED_EFFORTS: ReasoningEffort[] = ["minimal", "low", "medium", "high", "xhigh"];
 
 function parseArgs(args: string[]): { command: string; options: CliOptions } {
@@ -219,25 +222,26 @@ function printHelp(): void {
     "  setup [options]          Configure a custom provider and optionally launch Codex",
     "  status                   Show active profile and local bridge status",
     "  test [--tools]           Test the configured upstream API; --tools repeats function calling",
-    "  reapply                   Reapply the saved Codex provider config without re-entering the API key",
+    "  reapply [--accept-config-drift] Reapply saved provider settings without re-entering the API key",
+    "    --accept-config-drift     Back up config.toml and accept edits before reapplying managed settings",
     "  launch                   Start the local bridge if needed, then launch Codex Desktop",
     "  proxy-stop               Stop the managed local compatibility bridge",
     "  restore [--force]        Restore the exact config.toml captured before first apply",
     "  help                     Show this help",
     "",
     "Setup options:",
-    "  --name <name>            Provider display name (default: OpenRouter)",
-    "  --provider-id <id>       Provider ID suffix (default: openrouter)",
+    "  --name <name>            Provider display name (default: " + DEFAULT_PROVIDER_NAME + ")",
+    "  --provider-id <id>       Provider ID suffix (default: " + DEFAULT_PROVIDER_ID + ")",
     "  --base-url <url>         Upstream API base URL (default: " + DEFAULT_BASE_URL + ")",
     "  --model <id>             Upstream model ID (overrides CODEX_MODEL in .env)",
-    "  --upstream-api <mode>    responses|chat-completions (overrides CODEX_UPSTREAM_API)",
+    "  --upstream-api <mode>    responses|chat-completions (default: chat-completions; overrides CODEX_UPSTREAM_API)",
     "  --reasoning <effort>     minimal|low|medium|high|xhigh (default: high)",
     "  --context-window <n|auto> Model context window (for example 256k, 1m, or auto)",
     "  --auto-compact-token-limit <n|auto> Auto-compact threshold (for example 200k or auto)",
     "",
     "Environment:",
     "  CODEX_MODEL              Upstream model ID",
-    "  CODEX_UPSTREAM_API       responses or chat-completions",
+    "  CODEX_UPSTREAM_API       responses or chat-completions (default: chat-completions)",
     "  CODEX_PROXY_PORT         Loopback bridge port (default: 8765)",
     "  CODEX_MODEL_CONTEXT_WINDOW Model context window in tokens, or auto",
     "  CODEX_MODEL_AUTO_COMPACT_TOKEN_LIMIT Auto-compact threshold in tokens, or auto",
@@ -263,8 +267,8 @@ async function setup(options: CliOptions): Promise<void> {
     throw new Error("Setup currently requires Windows 10/11 because credential encryption uses Windows DPAPI.");
   }
 
-  const name = await promptLine("Provider name", optionString(options, "name", "OpenRouter"));
-  const providerId = normalizeProviderId(optionString(options, "provider-id", "openrouter"));
+  const name = await promptLine("Provider name", optionString(options, "name", DEFAULT_PROVIDER_NAME));
+  const providerId = normalizeProviderId(optionString(options, "provider-id", DEFAULT_PROVIDER_ID));
   const baseUrl = normalizeBaseUrl(await promptLine("API base URL", optionString(options, "base-url", DEFAULT_BASE_URL)));
   const modelDefault = resolveModelOption(options, process.env);
   const model = await promptLine("Model ID", modelDefault || undefined);
@@ -275,7 +279,7 @@ async function setup(options: CliOptions): Promise<void> {
   const apiModeDefault = optionString(
     options,
     "upstream-api",
-    process.env.CODEX_UPSTREAM_API?.trim() || "responses"
+    process.env.CODEX_UPSTREAM_API?.trim() || DEFAULT_UPSTREAM_API
   );
   const upstreamApi = resolveUpstreamApi(await promptLine(
     "Upstream API (responses/chat-completions)",
@@ -413,6 +417,7 @@ async function status(): Promise<void> {
   stdout.write("Endpoint    : " + state.profile.baseUrl + "\n");
   stdout.write("Model       : " + state.profile.model + "\n");
   stdout.write("Upstream API: " + (state.profile.upstreamApi || "responses") + "\n");
+  stdout.write("Compaction  : " + (isChatMode(state.profile) ? "remote proxy-managed V2 (AES-256-GCM state)" : "Codex local summarization fallback") + "\n");
   if (isChatMode(state.profile)) {
     const port = state.profile.proxyPort ?? 8765;
     const health = await readProxyHealth(port);
@@ -496,7 +501,7 @@ async function restore(force: boolean): Promise<void> {
   stdout.write("Original Codex config restored. Managed provider credential, token helper, and local proxy stopped.\n");
 }
 
-async function reapplyConfig(): Promise<void> {
+async function reapplyConfig(acceptConfigDrift: boolean): Promise<void> {
   const state = await getPersistedState();
   if (!state) {
     throw new Error("No saved provider profile. Run npm start -- setup first.");
@@ -528,11 +533,14 @@ async function reapplyConfig(): Promise<void> {
   // Keep the existing DPAPI-encrypted credential; only refresh the helper/config.
   const helperPath = await writeTokenHelper(profile.id);
   await ensureCompatibilityProxy(profile);
-  const configPath = await applyCodexConfig(profile, helperPath);
+  const configPath = await applyCodexConfig(profile, helperPath, acceptConfigDrift);
 
   stdout.write("Saved Codex provider configuration reapplied.\n");
+  if (acceptConfigDrift) {
+    stdout.write("Config drift accepted: current config.toml was backed up before managed provider settings were reapplied.\n");
+  }
   stdout.write("Config      : " + configPath + "\n");
-  stdout.write("Compaction  : local summarization fallback (remote compaction unsupported)\n");
+  stdout.write("Compaction  : " + (isChatMode(profile) ? "remote proxy-managed V2" : "Codex local summarization fallback") + "\n");
   stdout.write("Context win.: " + (profile.modelContextWindow ?? "Codex/model default (auto)") + "\n");
   stdout.write("Auto-compact: " + (profile.modelAutoCompactTokenLimit ?? "Codex/model default (auto)") + "\n");
   stdout.write("Next step   : Close and reopen Codex Desktop, then start a new conversation.\n");
@@ -583,7 +591,7 @@ async function main(): Promise<void> {
       await test(options);
       break;
     case "reapply":
-      await reapplyConfig();
+      await reapplyConfig(options["accept-config-drift"] === true);
       break;
     case "launch": {
       const state = await getPersistedState();

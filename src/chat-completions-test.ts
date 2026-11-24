@@ -27,9 +27,9 @@ export function getChatCompletionsEndpoint(baseUrl: string): string {
 
 /**
  * Keep setup probes bounded while leaving enough room for reasoning models.
- * OpenRouter counts reasoning and visible text/tool output in the same
- * max_tokens budget. Minimal effort keeps the probe inexpensive on providers
- * that implement OpenAI-style reasoning effort.
+ * Some upstream models count reasoning and visible text/tool output in the
+ * same max_tokens budget. Minimal effort keeps the probe inexpensive on
+ * providers that implement OpenAI-style reasoning effort.
  */
 export const CHAT_COMPLETIONS_PROBE_MAX_TOKENS = 4096;
 export const CHAT_COMPLETIONS_PROBE_REASONING_EFFORT = "minimal" as const;

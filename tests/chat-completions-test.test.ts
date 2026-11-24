@@ -9,10 +9,10 @@ import {
 import type { ProviderProfile } from "../src/types.js";
 
 const profile: ProviderProfile = {
-  id: "codex-3p-openrouter",
-  name: "OpenRouter",
-  baseUrl: "https://openrouter.ai/api/v1",
-  model: "stealth/crouton-alpha",
+  id: "codex-3p-9router",
+  name: "9Router",
+  baseUrl: "http://localhost:20128/v1",
+  model: "test-model-from-9router",
   reasoningEffort: "high",
   upstreamApi: "chat-completions",
   proxyPort: 8765,
@@ -33,10 +33,10 @@ describe("Chat Completions compatibility probes", () => {
 
     const result = await testChatCompletionsConnection(profile, "test-key");
     expect(result.ok).toBe(true);
-    expect(result.endpoint).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(result.endpoint).toBe("http://localhost:20128/v1/chat/completions");
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(JSON.parse(String(init.body))).toMatchObject({
-      model: "stealth/crouton-alpha",
+      model: "test-model-from-9router",
       messages: [{ role: "user", content: "Reply with exactly the text OK." }],
       max_tokens: CHAT_COMPLETIONS_PROBE_MAX_TOKENS,
       reasoning: { effort: CHAT_COMPLETIONS_PROBE_REASONING_EFFORT },
